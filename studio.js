@@ -319,10 +319,31 @@ async function publier(code, adresse, zone) {
   }
   sauver(); resultat(zone, projet.publie);
 }
-const FICHIERS = ['lire.js', 'sw.js', 'lecteur.css', 'icone.svg', 'polices/polices.css', 'polices/LICENCE-OFL.txt', 'polices/atkinson-hyperlegible-next-latin-wght-normal.woff2', 'polices/atkinson-hyperlegible-next-latin-ext-wght-normal.woff2', ...['empreinte', 'reconnaissance', 'lecteur', 'sources', 'capteur', 'langues-ui'].map((n) => `moteur/${n}.js`)];
+const FICHIERS = ['lire.js', 'sw.js', 'lecteur.css', 'lire.css', 'icone.svg', 'polices/polices.css', 'polices/LICENCE-OFL.txt', 'polices/atkinson-hyperlegible-next-latin-wght-normal.woff2', 'polices/atkinson-hyperlegible-next-latin-ext-wght-normal.woff2', ...['empreinte', 'reconnaissance', 'lecteur', 'sources', 'capteur', 'langues-ui'].map((n) => `moteur/${n}.js`)];
+const NOTICE = (p) => `${p.lieu.nom} : sous-titres Écoutille
+${p.essai ? 'Essai' : 'Licence'} jusqu’au ${new Date(p.fin).toLocaleDateString('fr-FR', { dateStyle: 'long' })}
+
+À déposer
+Tout le contenu de ce dossier, à l’adresse prévue, en https. Ce sont des fichiers simples : ni base de données, ni PHP.
+Ouvrez ensuite l’adresse sur un téléphone et choisissez une langue : le téléphone doit demander le micro.
+
+Si le téléphone ne demande pas le micro
+Votre site envoie peut-être un en-tête qui l’interdit. Pour cette adresse seulement :
+  Permissions-Policy: microphone=(self)
+
+Si les images de calage n’apparaissent pas, ou si la page reste vide
+Votre politique de sécurité (Content-Security-Policy) doit accepter, pour cette adresse :
+  default-src 'self'; img-src 'self' data:; script-src 'self' blob:
+Aucune ressource extérieure n’est appelée.
+
+N’ouvrez pas cette page dans un cadre (iframe) : le micro y est souvent bloqué.
+
+Pour modifier un texte
+Exportez à nouveau depuis l’atelier et remplacez lieu.json.
+`.replace(/\n/g, '\r\n');
 async function dossier(p) {
   const f = {}; for (const n of ['lire.html', ...FICHIERS]) { const r = await fetch(n); if (!r.ok) throw new Error(`Fichier introuvable : ${n}`); f[n === 'lire.html' ? 'index.html' : n] = await r.arrayBuffer(); }
-  f['lieu.json'] = JSON.stringify(p); f['LISEZ-MOI.txt'] = 'Déposez tout le contenu de ce dossier sur votre site, à l’adresse prévue, en https.\nLe micro des téléphones ne fonctionne qu’en https.\nPour modifier un texte, exportez à nouveau depuis l’atelier et remplacez lieu.json.\n'; return zip(f);
+  f['lieu.json'] = JSON.stringify(p); f['LISEZ-MOI.txt'] = NOTICE(p); return zip(f);
 }
 function resultat(zone, r) {
   zone.replaceChildren(e('div', { class: 'resultat' }, e('strong', {}, r.serveur ? 'C’est en ligne.' : 'Le dossier est exporté.'), e('p', {}, 'Adresse pour vos visiteurs : ', e('a', { href: r.url, target: '_blank', rel: 'noopener' }, r.url)), e('p', {}, `${r.essai ? 'Essai valable' : 'Valable'} jusqu’au ${new Date(r.fin).toLocaleDateString('fr-FR', { dateStyle: 'long' })}.`), e('div', { class: 'ligne' }, e('button', { type: 'button', class: 'bouton', onclick: () => ouvrirCartel({ url: r.url, nom: projet.nom, langues: paquetCourant().langues }) }, 'Imprimer le cartel'), r.serveur && !r.essai ? e('button', { type: 'button', class: 'lien', onclick: statistiques }, 'Voir l’usage en salle') : null)));

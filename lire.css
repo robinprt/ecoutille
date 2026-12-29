@@ -1,0 +1,4 @@
+/* Page du visiteur. Dans un fichier, et non dans la page : beaucoup de sites interdisent les styles intégrés. */
+html,body{margin:0;height:100%;background:#160d26}
+body{height:100dvh}
+#lecteur{height:100dvh}
