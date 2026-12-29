@@ -1,0 +1,48 @@
+/* Le lecteur : une petite fenêtre sombre, discrète dans une salle obscure. */
+.lecteur {
+  --taille: 1;
+  --lj: #ffd84d; --lf: #160d26; --lt: #f4f0fa; --ld: #a99dbd; --lb: #33264a;
+  container-type: size; position: relative; display: flex; flex-direction: column;
+  background: var(--lf); color: var(--lt); font-family: var(--police, "Atkinson Hyperlegible Next Variable", system-ui, sans-serif);
+  height: 100%; overflow: hidden; line-height: 1.35;
+}
+.lecteur *, .lecteur *::before { box-sizing: border-box; }
+.lecteur p, .lecteur h1 { margin: 0; }
+.lecteur h1 { font-size: clamp(1.25rem, 7cqi, 2rem); line-height: 1.2; font-weight: 700; text-wrap: balance; }
+.lecteur button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; min-height: 44px; touch-action: manipulation; }
+.lecteur button:focus-visible { outline: 3px solid var(--lj); outline-offset: 2px; }
+.lecteur[data-vue="accueil"], .lecteur[data-vue="ecoute"], .lecteur[data-vue="image"] { padding: max(24px, env(safe-area-inset-top)) clamp(18px, 6cqi, 40px) max(20px, env(safe-area-inset-bottom)); overflow-y: auto; gap: 18px; }
+.l-tete { display: grid; gap: 6px; }
+.l-lieu, .l-secret, .l-aide { color: var(--ld); }
+.l-secret { font-size: .92rem; margin-top: auto !important; }
+.l-langues { display: grid; gap: 8px; }
+.l-langues button { text-align: start; padding: 12px 18px; min-height: 52px; border-radius: 8px; background: var(--lb); font-size: 1.15rem; font-weight: 600; }
+.l-langues button.pref { background: var(--lj); color: var(--lf); }
+.l-langues button:active { transform: scale(.98); }
+.lecteur[data-vue="ecoute"] { align-items: center; justify-content: center; text-align: center; }
+.l-ondes { display: flex; gap: 9px; height: 96px; align-items: center; }
+.l-ondes i { width: 11px; height: 96px; border-radius: 6px; background: var(--lj); transform: scaleY(.12); transition: transform .12s linear; }
+.l-aide { min-height: 2.8em; }
+.lecteur .l-second { border: 2px solid var(--ld); border-radius: 8px; padding: 10px 18px; font-weight: 600; }
+.lecteur .l-retour { color: var(--ld); text-decoration: underline; text-underline-offset: 4px; }
+.lecteur[data-vue="ecoute"] .l-retour { position: absolute; bottom: max(14px, env(safe-area-inset-bottom)); }
+.l-alerte { background: var(--lb); border-radius: 8px; padding: 12px 16px; }
+.l-images { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); }
+.lecteur .l-images button { padding: 0; text-align: start; display: grid; gap: 6px; font-weight: 600; }
+.l-images img { width: 100%; aspect-ratio: 16/9; object-fit: cover; border-radius: 6px; display: block; }
+.l-images button:active img { outline: 4px solid var(--lj); }
+.l-fil { height: 4px; background: var(--lb); flex: none; }
+.l-fil i { display: block; height: 100%; background: var(--lj); transform-origin: 0 50%; transform: scaleX(0); }
+[dir="rtl"] .l-fil i { transform-origin: 100% 50%; }
+.lecteur .l-titre { padding: max(14px, env(safe-area-inset-top)) clamp(18px, 6cqi, 40px) 0; color: var(--ld); font-weight: 600; }
+.l-scene { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; gap: .7em; padding: 12px clamp(18px, 6cqi, 40px); font-size: calc(clamp(1.3rem, 7.6cqmin, 3.2rem) * var(--taille)); overflow: hidden; }
+.l-avant { color: var(--ld); font-size: .62em; opacity: .75; }
+.l-texte { color: var(--lj); font-weight: 650; line-height: 1.28; text-wrap: pretty; overflow-wrap: break-word; }
+.l-texte.vide { color: var(--ld); font-weight: 500; font-size: .7em; }
+.l-outils { display: flex; border-top: 1px solid var(--lb); padding: 4px 6px max(4px, env(safe-area-inset-bottom)); flex: none; }
+.l-outils button { flex: 1; min-height: 54px; font-weight: 700; font-size: 1.1rem; display: grid; place-items: center; color: var(--lt); border-radius: 8px; }
+.l-outils button[aria-pressed="true"] { background: var(--lj); color: var(--lf); }
+.l-outils svg { width: 25px; height: 25px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+@media (prefers-reduced-motion: reduce) { .l-ondes i { transition: none; } }
+.l-outils button span { display: none; }
+.l-outils button.attire { background: var(--lj); color: var(--lf); font-size: .82rem; gap: 2px; align-content: center; } .l-outils button.attire span { display: block; }

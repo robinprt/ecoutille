@@ -1,0 +1,302 @@
+import { Lecteur } from './moteur/lecteur.js';
+import { Haut_parleur } from './moteur/sources.js';
+import { Reechantillonneur, FREQ } from './moteur/empreinte.js';
+import { lireSousTitres, ecrireSrt, decoderTexte, minutes } from './moteur/sous-titres.js';
+import { lireLicence } from './moteur/licence.js';
+import { CLE_PUBLIQUE } from './cle-publique.js';
+import { ouvrirCartel } from './cartel.js';
+import { zip } from './moteur/zip.js';
+
+const $ = (i) => document.getElementById(i);
+const LANGUES = { fr: 'Français', en: 'English', de: 'Deutsch', es: 'Español', it: 'Italiano', nl: 'Nederlands', pt: 'Português', zh: '中文', ja: '日本語', ko: '한국어', ar: 'العربية', ru: 'Русский', uk: 'Українська', pl: 'Polski', cs: 'Čeština', ro: 'Română', el: 'Ελληνικά', tr: 'Türkçe', sv: 'Svenska', da: 'Dansk', no: 'Norsk', fi: 'Suomi', hu: 'Magyar', he: 'עברית', hi: 'हिन्दी', vi: 'Tiếng Việt', th: 'ไทย', ca: 'Català', eu: 'Euskara', br: 'Brezhoneg', co: 'Corsu', oc: 'Occitan', 'fr-SME': 'Français, sourds et malentendants', 'fr-FALC': 'Français facile à lire' };
+const e = (nom, a = {}, ...f) => { const x = document.createElement(nom); for (const [k, v] of Object.entries(a)) { if (k.startsWith('on')) x.addEventListener(k.slice(2), v); else if (k.startsWith('aria-')) x.setAttribute(k, v); else if (v === true) x.setAttribute(k, ''); else if (v !== false && v != null) x.setAttribute(k, v); } x.append(...f.flat().filter((y) => y != null && y !== false)); return x; };
+const ident = () => crypto.getRandomValues(new Uint32Array(2)).reduce((a, n) => a + n.toString(36), '');
+const telecharger = (blob, nom) => { const a = e('a', { href: URL.createObjectURL(blob), download: nom }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); };
+const accroche = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
+
+/* ---------- Projet et sauvegarde locale ---------- */
+const neuf = () => ({ format: 'ecoutille/1', id: ident(), secret: ident() + ident(), nom: '', langues: {}, videos: [], licence: '', adresse: '' });
+let projet = neuf(), actif = null, langue = null, lecteur = null, ctx = null, serveur = null;
+const films = new Map();   // id → { url, son } : uniquement en mémoire
+const base = new Promise((ok, non) => { const r = indexedDB.open('ecoutille', 1); r.onupgradeneeded = () => r.result.createObjectStore('p'); r.onsuccess = () => ok(r.result); r.onerror = () => non(r.error); });
+let attente;
+function sauver() {
+  $('garde').textContent = 'Modifications en cours…'; clearTimeout(attente);
+  attente = setTimeout(async () => {
+    try { const t = (await base).transaction('p', 'readwrite'); t.objectStore('p').put(projet, 'courant'); t.oncomplete = () => ($('garde').textContent = 'Enregistré sur cet ordinateur'); }
+    catch { $('garde').textContent = 'Sauvegarde locale impossible : enregistrez dans un fichier'; }
+  }, 350);
+}
+const video = () => projet.videos.find((v) => v.id === actif);
+
+/* ---------- Dialogue ---------- */
+function dialogue(titre, contenu, actions = []) {
+  const d = $('dialogue'); d.replaceChildren(e('h2', {}, titre), ...[contenu].flat(), e('div', { class: 'ligne' }, ...actions.map(([nom, f, clair]) => e('button', { type: 'button', class: 'bouton' + (clair ? ' clair' : ''), onclick: async () => { if ((await f?.()) !== false) d.close(); } }, nom)))); if (!d.open) d.showModal(); return d;
+}
+const erreur = (titre, texte) => dialogue(titre, e('p', {}, texte), [['Compris']]);
+
+/* ---------- Import d'une vidéo ---------- */
+async function decoder(fichier, freq = FREQ) {
+  const octets = await fichier.arrayBuffer();
+  let tampon;
+  try { tampon = await new OfflineAudioContext(1, 1, freq).decodeAudioData(octets.slice(0)); }
+  catch (x) { if (freq !== FREQ) throw x; tampon = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(octets); }
+  const n = tampon.length, mono = new Float32Array(n), c = tampon.numberOfChannels;
+  for (let k = 0; k < c; k++) { const d = tampon.getChannelData(k); for (let i = 0; i < n; i++) mono[i] += d[i] / c; }
+  return { son: tampon.sampleRate === freq ? mono : new Reechantillonneur(tampon.sampleRate).pousser(mono), duree: tampon.duration };
+}
+const travail = (message, progres) => new Promise((ok, non) => {
+  const w = new Worker(new URL('./moteur/travail.js', import.meta.url), { type: 'module' });
+  w.onmessage = ({ data }) => { if (data.progres != null) progres?.(data.progres); else { w.terminate(); data.erreur ? non(new Error(data.erreur)) : ok(data.fini); } };
+  w.onerror = (x) => { w.terminate(); non(new Error(x.message || 'Calcul interrompu')); }; w.postMessage(message);
+});
+async function vignette(url, t) {
+  const v = e('video', { muted: true, playsinline: true, preload: 'auto', src: url }); v.muted = true;
+  await new Promise((ok, non) => { v.onloadeddata = ok; v.onerror = non; setTimeout(non, 8000); });
+  if (!v.videoWidth) throw new Error('sans image');
+  v.currentTime = Math.min(t, v.duration - 0.1); await new Promise((ok) => { v.onseeked = ok; setTimeout(ok, 4000); });
+  const c = e('canvas', { width: 320, height: Math.round((320 * v.videoHeight) / v.videoWidth) }); c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.72);
+}
+async function importer(fichier, remplace) {
+  if (fichier.size > 1.5e9) return erreur('Fichier trop lourd', 'Au-delà de 1,5 Go, le navigateur risque de manquer de mémoire. Exportez une version légère du film, ou sa seule bande-son en MP3 : la reconnaissance n’utilise que le son.');
+  const barre = e('i'), etat = e('p', { role: 'status' }, 'Lecture du son…');
+  $('atelier').replaceChildren(e('div', { class: 'depot' }, e('h1', {}, fichier.name), etat, e('div', { class: 'barre', style: 'width:min(420px,80%)' }, barre)));
+  const avance = (p) => (barre.style.transform = `scaleX(${p})`);
+  try {
+    const { son, duree } = await decoder(fichier).catch(() => { throw new Error('Ce navigateur ne sait pas lire le son de ce fichier. Essayez un MP4, ou exportez la bande-son en MP3 ou WAV.'); });
+    if (duree < 8) throw new Error('Cette vidéo dure moins de 8 secondes : c’est trop court pour que le téléphone s’y repère.');
+    etat.textContent = 'Relevé de l’empreinte sonore…';
+    const { pics, nombre } = await travail({ type: 'empreinte', son }, avance);
+    const url = URL.createObjectURL(fichier);
+    if (remplace) {
+      const v = projet.videos.find((x) => x.id === remplace);
+      if (Math.abs(v.duree - duree) > 0.5) { films.set(v.id, { url, son }); Object.assign(v, { duree, pics, diag: null }); setTimeout(() => erreur('La durée a changé', `Ce film dure ${minutes(duree)}. L’empreinte a été refaite ; vérifiez le calage de vos sous-titres.`), 50); }
+      else films.set(v.id, { url, son });
+      actif = v.id; sauver(); return dessiner();
+    }
+    const v = { id: ident(), titre: fichier.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' '), duree: +duree.toFixed(3), pics, langues: {}, repere: null, diag: null, muette: nombre < duree * 1.5 };
+    films.set(v.id, { url, son }); projet.videos.push(v); actif = v.id;
+    try { const t = +(duree * 0.4).toFixed(2); v.repere = { t, image: await vignette(url, t) }; } catch { /* fichier audio seul */ }
+    sauver(); dessiner(); if (!v.muette) diagnostiquer(v); suivreSrt(v);
+  } catch (x) { dessiner(); erreur('Import impossible', x.message); }
+}
+let srtEnAttente = [];
+function suivreSrt(v) { const f = srtEnAttente; srtEnAttente = []; for (const x of f) importerSrt(x, null, v); }
+const fichiers = (liste) => {
+  const tous = [...liste], srt = tous.filter((f) => /\.(srt|vtt)$/i.test(f.name)), proj = tous.find((f) => /\.ecoutille$/i.test(f.name)), vids = tous.filter((f) => !srt.includes(f) && f !== proj);
+  if (proj) return ouvrirProjet(proj);
+  if (vids.length) { srtEnAttente = srt; (async () => { for (const f of vids) await importer(f); })(); } else if (srt.length && video()) srt.forEach((f) => importerSrt(f)); else if (srt.length) erreur('Il manque le film', 'Déposez d’abord la vidéo, puis ses sous-titres.');
+};
+
+/* ---------- Diagnostic d'écoute ---------- */
+async function diagnostiquer(v) {
+  const son = films.get(v.id)?.son; if (!son) return;
+  const zone = () => document.querySelector(`[data-diag="${v.id}"]`);
+  zone()?.replaceChildren(e('p', { role: 'status' }, 'Nous faisons écouter votre film dans une salle bruyante simulée…'), e('div', { class: 'barre' }, e('i')));
+  try { v.diag = await travail({ type: 'diagnostic', son, pics: v.pics, duree: v.duree, autres: projet.videos.filter((x) => x !== v).map(({ pics, duree }) => ({ pics, duree })) }, (p) => { const b = zone()?.querySelector('.barre i'); if (b) b.style.transform = `scaleX(${p})`; }); sauver(); }
+  catch { v.diag = null; }
+  zone()?.replaceWith(vueDiagnostic(v));
+}
+function vueDiagnostic(v) {
+  const d = v.diag, boite = (...x) => e('div', { class: 'diag', 'data-diag': v.id }, ...x);
+  if (v.muette) return boite(e('strong', {}, 'Cette vidéo est presque muette.'), e('p', {}, 'Le téléphone ne pourra pas la reconnaître au son. Vos visiteurs se caleront en touchant l’image repère ci-dessous : choisissez un moment bien visible.'));
+  if (!d) return boite(e('p', {}, films.has(v.id) ? 'Diagnostic non réalisé.' : 'Rouvrez le film pour lancer le diagnostic d’écoute.'), films.has(v.id) ? e('button', { type: 'button', class: 'lien', onclick: () => diagnostiquer(v) }, 'Lancer le diagnostic') : null);
+  const part = d.reussis / d.total, faibles = d.points.filter((p) => p.s === null);
+  const verdict = part >= 0.9 ? 'Très bonne écoute.' : part >= 0.65 ? 'Bonne écoute, avec des passages lents.' : part >= 0.3 ? 'Écoute difficile.' : 'Le son de cette vidéo ne suffit pas.';
+  return boite(e('strong', {}, verdict),
+    e('p', {}, `Dans une salle bruyante simulée, le téléphone s’est calé depuis ${d.reussis} moments sur ${d.total}` + (d.mediane ? `, en ${d.mediane.toFixed(1).replace('.', ',')} s en général.` : '.')),
+    e('div', { class: 'bandeau', role: 'img', 'aria-label': `Résultat le long du film : ${faibles.length} passages non reconnus sur ${d.total}` }, d.points.map((p) => e('i', { class: p.s === null ? 'non' : p.s > 6 ? 'lent' : '', title: `${minutes(p.t)} : ${p.s === null ? 'pas reconnu en 12 s' : p.s.toFixed(1).replace('.', ',') + ' s'}` }))),
+    e('div', { class: 'legende' }, e('span', {}, e('i'), 'moins de 6 s'), e('span', {}, e('i', { class: 'lent' }), '6 à 12 s'), e('span', {}, e('i', { class: 'non' }), 'pas reconnu en 12 s')),
+    part < 0.9 && faibles.length ? e('p', { style: 'margin-top:10px' }, `Un visiteur qui arrive vers ${faibles.slice(0, 4).map((p) => minutes(p.t)).join(', ')} attendra le passage suivant ou utilisera l’image repère.` ) : null);
+}
+
+/* ---------- Sous-titres ---------- */
+function deviner(texte) {
+  if (/[\u0600-\u06ff]/.test(texte)) return 'ar'; if (/[\u3040-\u30ff]/.test(texte)) return 'ja'; if (/[\uac00-\ud7af]/.test(texte)) return 'ko'; if (/[\u4e00-\u9fff]/.test(texte)) return 'zh'; if (/[іїєґ]/i.test(texte)) return 'uk'; if (/[\u0400-\u04ff]/.test(texte)) return 'ru';
+  const m = { fr: 'le la les des une est dans que pour avec', en: 'the and of is to in that with for was', de: 'der die das und ist nicht mit ein den von', es: 'el los las una es en que con por del', it: 'il che di è una per con del sono della', nl: 'het een van en is dat niet met op voor', pt: 'os uma é não que com para do da em' };
+  const mots = texte.toLowerCase().match(/\p{L}+/gu) || []; let best = 'fr', n = 0;
+  for (const [l, s] of Object.entries(m)) { const t = new Set(s.split(' ')), k = mots.filter((x) => t.has(x)).length; if (k > n) { n = k; best = l; } } return best;
+}
+async function importerSrt(f, l, v = video()) {
+  try {
+    const reps = lireSousTitres(decoderTexte(await f.arrayBuffer()));
+    const nom = f.name.match(/[._-]([a-z]{2})(?:[._-]sme)?\.(srt|vtt)$/i)?.[1]?.toLowerCase();
+    l ||= LANGUES[nom] ? nom : deviner(reps.map((r) => r[2]).join(' '));
+    projet.langues[l] ||= LANGUES[l]; v.langues[l] = reps; langue = l; sauver(); dessiner();
+    const der = reps.at(-1)[1]; if (der > v.duree + 2) erreur('Sous-titres plus longs que le film', `Le dernier sous-titre se termine à ${minutes(der)}, le film dure ${minutes(v.duree)}. Vérifiez que le fichier correspond bien à cette version.`);
+  } catch (x) { erreur('Sous-titres illisibles', x.message); }
+}
+function choisirLangue(suite, exclues = []) {
+  dialogue('Quelle langue ajouter ?', e('div', { class: 'grille-langues' }, Object.entries(LANGUES).filter(([l]) => !exclues.includes(l)).map(([l, n]) => e('button', { type: 'button', lang: l.slice(0, 2), onclick: () => { $('dialogue').close(); suite(l); } }, n))), [['Annuler', null, true]]);
+}
+function ajouterLangue() {
+  const v = video(), ref = Object.keys(v.langues)[0];
+  choisirLangue((l) => { projet.langues[l] ||= LANGUES[l]; v.langues[l] = ref ? v.langues[ref].map(([a, b]) => [a, b, '']) : []; langue = l; sauver(); dessiner(); if (ref) proposerTraduction(v, ref, l); }, Object.keys(v.langues));
+}
+/** Traduction sur l'ordinateur, quand le navigateur en est capable (Chrome). */
+async function proposerTraduction(v, de, vers) {
+  if (!('Translator' in self)) return;
+  const paire = { sourceLanguage: de.slice(0, 2), targetLanguage: vers.slice(0, 2) }; if (paire.sourceLanguage === paire.targetLanguage) return;
+  const dispo = await Translator.availability(paire).catch(() => 'unavailable'); if (dispo === 'unavailable') return;
+  dialogue('Préparer une première traduction ?', e('p', {}, `Votre navigateur peut traduire de ${LANGUES[de]} vers ${LANGUES[vers]} sans rien envoyer en ligne. C’est un brouillon : faites-le relire par une personne qui parle la langue.`), [['Traduire', async () => {
+    const etat = e('p', { role: 'status' }, 'Préparation…'); dialogue('Traduction en cours', etat);
+    try { const t = await Translator.create(paire), src = v.langues[de]; for (let i = 0; i < src.length; i++) { etat.textContent = `${i + 1} sur ${src.length}`; v.langues[vers][i][2] = await t.translate(src[i][2]); } t.destroy?.(); sauver(); dessiner(); }
+    catch { erreur('Traduction interrompue', 'Le navigateur n’a pas pu terminer. Vous pouvez saisir le texte ou importer un fichier SRT.'); return false; }
+  }], ['Saisir moi-même', null, true]]);
+}
+const lireTemps = (s) => { const m = s.trim().replace(',', '.').match(/^(?:(\d+):)?(\d+(?:\.\d+)?)$/); return m ? +(m[1] || 0) * 60 + +m[2] : NaN; };
+const ecrireTemps = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+function vueSousTitres(v) {
+  const ls = Object.keys(v.langues); if (!ls.includes(langue)) langue = ls[0] || null;
+  const actions = e('div', { class: 'ligne', style: 'margin:12px 0' });
+  const s = e('section', {}, e('h2', {}, 'Les sous-titres'));
+  if (!ls.length) { s.append(e('div', { class: 'vide-reps' }, e('p', {}, 'Commencez par la langue du film. Vous ajouterez les traductions ensuite.'), e('div', { class: 'ligne' }, e('button', { type: 'button', class: 'bouton', onclick: () => $('f-srt').click() }, 'Importer un fichier SRT ou VTT'), e('button', { type: 'button', class: 'bouton clair', id: 'transcrire', onclick: () => transcrire(v) }, 'Transcrire automatiquement'), e('button', { type: 'button', class: 'lien', onclick: ajouterLangue }, 'Saisir à la main')))); return s; }
+  const ref = ls[0], reps = v.langues[langue], refs = v.langues[ref];
+  s.append(e('div', { class: 'onglets', role: 'tablist', 'aria-label': 'Langues' }, ls.map((l) => e('button', { type: 'button', role: 'tab', 'aria-selected': l === langue, onclick: () => { langue = l; dessiner(); } }, projet.langues[l] || LANGUES[l])), e('button', { type: 'button', onclick: ajouterLangue }, '+ Ajouter une langue')));
+  const restant = e('span', { class: 'faute' }), compter = () => { const n = reps.filter((r) => !r[2].trim()).length; restant.textContent = n ? `${n} ligne${n > 1 ? 's' : ''} à remplir` : ''; }; compter();
+  actions.append(e('button', { type: 'button', class: 'bouton clair', onclick: () => { const t = +(document.querySelector('.film video')?.currentTime || reps.at(-1)?.[1] || 0).toFixed(2); reps.push([t, +(t + 3).toFixed(2), '']); reps.sort((a, b) => a[0] - b[0]); sauver(); dessiner(); } }, 'Ajouter une ligne ici'),
+    e('button', { type: 'button', class: 'lien', onclick: () => { srtPour = langue; $('f-srt').click(); } }, 'Remplacer par un fichier'), e('button', { type: 'button', class: 'lien', onclick: () => telecharger(new Blob([ecrireSrt(reps)], { type: 'text/plain' }), `${accroche(v.titre)}.${langue}.srt`) }, 'Exporter en SRT'),
+    e('button', { type: 'button', class: 'lien', onclick: () => dialogue('Retirer cette langue ?', e('p', {}, `Les ${reps.length} lignes en ${LANGUES[langue]} seront effacées de cette vidéo.`), [['Retirer la langue', () => { delete v.langues[langue]; if (!projet.videos.some((x) => x.langues[langue])) delete projet.langues[langue]; langue = null; sauver(); dessiner(); }], ['Garder', null, true]]) }, 'Retirer la langue'),
+    restant);
+  s.append(actions);
+  const liste = e('div', { class: 'reps' }); 
+  reps.forEach((r, i) => {
+    const alerte = e('p', { class: 'alerte' }), verifier = () => { const d = r[1] - r[0], n = [...r[2]].length, cjk = /[\u3040-\u9fff\uac00-\ud7af]/.test(r[2]); alerte.textContent = d <= 0 ? 'La fin doit venir après le début.' : reps[i + 1] && r[1] > reps[i + 1][0] + 0.05 ? 'Chevauche la ligne suivante.' : n / d > (cjk ? 9 : 21) ? 'Difficile à lire en si peu de temps : raccourcissez le texte.' : ''; alerte.hidden = !alerte.textContent; };
+    const temps = (k, nom) => e('input', { value: ecrireTemps(r[k]), 'aria-label': `${nom}, ligne ${i + 1}`, inputmode: 'decimal', onchange: (x) => { const t = lireTemps(x.target.value); if (Number.isFinite(t)) { r[k] = t; x.target.removeAttribute('aria-invalid'); sauver(); verifier(); majLecteur(); } else x.target.setAttribute('aria-invalid', 'true'); } });
+    const l = e('div', { class: 'rep', 'data-i': i }, temps(0, 'Début'), temps(1, 'Fin'), e('textarea', { rows: 1, lang: langue.slice(0, 2), dir: 'auto', 'aria-label': `Texte, ligne ${i + 1}`, onfocus: () => { const f = document.querySelector('.film video'); if (f?.paused) f.currentTime = r[0] + 0.05; }, oninput: (x) => { r[2] = x.target.value; sauver(); verifier(); compter(); clearTimeout(repos); repos = setTimeout(majLecteur, 600); } }, r[2]), e('button', { type: 'button', class: 'suppr', 'aria-label': `Supprimer la ligne ${i + 1}`, onclick: () => { reps.splice(i, 1); sauver(); dessiner(); } }, '×'), langue !== ref && refs[i] ? e('p', { class: 'ref', lang: ref.slice(0, 2) }, refs[i][2]) : null, alerte);
+    verifier(); liste.append(l);
+  });
+  s.append(liste); return s;
+}
+let srtPour = null, repos;
+async function transcrire(v) {
+  const film = films.get(v.id); if (!film) return erreur('Film absent', 'Rouvrez le film pour le transcrire.');
+  const { lancerTranscription, MODELES } = await import('./moteur/transcription.js');
+  choisirLangue((l) => dialogue('Quelle transcription ?', e('p', {}, 'Elle se fait sur cet ordinateur, le son du film n’en sort pas. Seul le modèle est téléchargé, une fois. La version précise fait nettement moins d’erreurs.'), Object.entries(MODELES).map(([m, x], i) => [`${x.nom}, ${x.poids} Mo`, () => { setTimeout(() => go(l, m)); }, i > 0])));
+  const go = async (l, m) => {
+    const etat = e('p', { role: 'status' }, 'Préparation…'), b = e('i'); let stop = false, job;
+    dialogue('Transcription sur votre ordinateur', [etat, e('div', { class: 'barre', style: 'margin-top:14px' }, b)], [['Arrêter', () => { stop = true; job?.arreter(); }, true]]);
+    const { son } = await decoder(await (await fetch(film.url)).blob(), 16000); if (stop) return;
+    job = lancerTranscription(son, l.slice(0, 2), m, (t, p) => { etat.textContent = t; b.style.transform = `scaleX(${p})`; });
+    job.resultat.then((reps) => { if (stop) return; projet.langues[l] ||= LANGUES[l]; v.langues[l] = reps; langue = l; sauver(); dessiner(); dialogue('Transcription prête', e('p', {}, `${reps.length} lignes. Relisez-les : les noms propres, les dates et les chiffres sont souvent à corriger.`), [['Relire']]); }).catch((x) => { if (!stop) erreur('Transcription impossible', x.message); });
+  };
+}
+
+/* ---------- Téléphone simulé ---------- */
+function paquetCourant(final) {
+  const vids = projet.videos.filter((v) => Object.values(v.langues).some((r) => r.some((x) => x[2].trim())));
+  const propre = vids.map(({ id, titre, duree, pics, repere, langues }) => ({ id, titre, duree, pics, repere, langues: Object.fromEntries(Object.entries(langues).map(([l, r]) => [l, r.filter((x) => x[2].trim())]).filter(([, r]) => r.length)) }));
+  const ls = Object.fromEntries(Object.entries(projet.langues).filter(([l]) => propre.some((v) => v.langues[l])));
+  return { format: 'ecoutille/1', lieu: { nom: projet.nom || 'Votre lieu' }, langues: ls, videos: propre, ...(final || {}) };
+}
+function majLecteur() {
+  const hote = $('tel'); if (!hote) return; const p = paquetCourant(), f = document.querySelector('.film video');
+  if (lecteur && f && hote.isConnected && lecteur.racine === hote && lecteur.majTextes(p)) return;
+  lecteur?.detruire(); lecteur = null;
+  if (!p.videos.length || !f) { hote.className = ''; hote.replaceChildren(e('div', { class: 'salle-vide' }, e('p', {}, !f ? 'Rouvrez le film pour essayer le téléphone.' : 'Le téléphone s’animera dès la première ligne de sous-titre.'))); return; }
+  hote.replaceChildren();
+  const source = { vivant: false, freq: 48000, async ouvrir() { ctx ||= new AudioContext(); if (!f._n) { f._n = ctx.createMediaElementSource(f); f._n.connect(ctx.destination); } await ctx.resume(); await f.play(); Object.setPrototypeOf(this, Haut_parleur.prototype); this.ctx = ctx; this.noeud = f._n; this.freq = ctx.sampleRate; Object.defineProperty(this, 'vivant', { value: true }); }, pause() {}, fermer() {} };
+  lecteur = new Lecteur(hote, p, source, { embarque: true }); window.atelier.lecteur = lecteur;
+}
+
+/* ---------- Mise en salle ---------- */
+function vueMise() {
+  const p = paquetCourant(), n = p.videos.length, zone = e('div');
+  const s = e('section', { class: 'mise' }, e('h2', {}, 'La mise en salle'));
+  if (!n) { s.append(e('p', {}, 'Il manque des sous-titres : ajoutez-en à au moins une vidéo pour préparer le code à imprimer.')); return s; }
+  const lic = e('input', { id: 'licence', value: projet.licence, placeholder: 'ECO-…', autocomplete: 'off', spellcheck: 'false' }), faute = e('p', { class: 'faute', role: 'alert' });
+  const adr = e('input', { id: 'adresse', value: projet.adresse || accroche(projet.nom), placeholder: serveur ? 'musee-de-la-mer' : 'https://www.votre-site.fr/sous-titres/' });
+  const nbl = Object.keys(p.langues).length;
+  s.append(e('p', {}, `${n} vidéo${n > 1 ? 's' : ''}, ${nbl} langue${nbl > 1 ? 's' : ''}. Un seul code servira pour tous vos écrans.`),
+    e('label', { class: 'champ' }, e('span', {}, 'Code de licence'), lic, e('small', {}, 'Sans licence, vous publiez un essai : une vidéo, 14 jours, pour vérifier dans votre salle. ', e('a', { href: 'commander.html' }, 'Commander une licence'))),
+    e('label', { class: 'champ' }, e('span', {}, serveur ? 'Adresse courte' : 'Adresse où vous déposerez le dossier'), adr, e('small', {}, serveur ? `Vos visiteurs ouvriront ${new URL('l/', location.href).href}…` : 'Le dossier exporté contient tout : votre webmestre le dépose tel quel sur votre site, en https.')),
+    faute, e('div', { class: 'ligne', style: 'margin-top:18px' }, e('button', { type: 'button', class: 'bouton', id: 'publier', onclick: async (x) => { faute.textContent = ''; x.target.disabled = true; try { await publier(lic.value, adr.value.trim(), zone); } catch (y) { faute.textContent = y.message; } x.target.disabled = false; } }, serveur ? 'Publier' : 'Exporter le dossier')), zone);
+  if (projet.publie) resultat(zone, projet.publie);
+  return s;
+}
+async function publier(code, adresse, zone) {
+  projet.licence = code.trim(); projet.adresse = adresse; let p, lic = null;
+  if (projet.licence) { lic = await lireLicence(projet.licence, CLE_PUBLIQUE); p = paquetCourant({ fin: lic.fin }); if (p.videos.length > lic.videos) throw new Error(`Votre licence couvre ${lic.videos} vidéos, ce lieu en compte ${p.videos.length}. Retirez-en, ou passez à l’offre Lieu.`); }
+  else { const d = new Date(Date.now() + 14 * 864e5); p = paquetCourant({ fin: d.toISOString().slice(0, 10), essai: true }); const v = p.videos.find((x) => x.id === actif) || p.videos[0]; p.videos = [v]; p.langues = Object.fromEntries(Object.entries(p.langues).filter(([l]) => v.langues[l])); }
+  if (!projet.nom) throw new Error('Donnez un nom à votre lieu, en haut de la page : vos visiteurs le verront.');
+  if (serveur) {
+    if (!/^[a-z0-9][a-z0-9-]{2,39}$/.test(adresse)) throw new Error('L’adresse courte accepte 3 à 40 lettres sans accent, chiffres et tirets.');
+    const r = await fetch('api/publier', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ adresse, secret: projet.secret, licence: projet.licence, paquet: p }) }), j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.erreur || 'La publication a échoué. Réessayez dans un instant.');
+    projet.publie = { url: new URL('l/' + adresse, location.href).href, fin: p.fin, essai: !!p.essai, serveur: true };
+  } else {
+    let u; try { u = new URL(adresse); } catch { /* traité ci-dessous */ }
+    if (u?.protocol !== 'https:') throw new Error('Indiquez l’adresse complète en https : sans elle, le code à imprimer ne mènerait nulle part et le micro serait bloqué.');
+    if (!u.pathname.endsWith('/')) u.pathname += '/';
+    telecharger(await dossier(p), `ecoutille-${accroche(projet.nom)}.zip`);
+    projet.publie = { url: u.href, fin: p.fin, essai: !!p.essai };
+  }
+  sauver(); resultat(zone, projet.publie);
+}
+const FICHIERS = ['lire.js', 'sw.js', 'lecteur.css', 'icone.svg', 'polices/polices.css', 'polices/LICENCE-OFL.txt', 'polices/atkinson-hyperlegible-next-latin-wght-normal.woff2', 'polices/atkinson-hyperlegible-next-latin-ext-wght-normal.woff2', ...['empreinte', 'reconnaissance', 'lecteur', 'sources', 'capteur', 'langues-ui'].map((n) => `moteur/${n}.js`)];
+async function dossier(p) {
+  const f = {}; for (const n of ['lire.html', ...FICHIERS]) { const r = await fetch(n); if (!r.ok) throw new Error(`Fichier introuvable : ${n}`); f[n === 'lire.html' ? 'index.html' : n] = await r.arrayBuffer(); }
+  f['lieu.json'] = JSON.stringify(p); f['LISEZ-MOI.txt'] = 'Déposez tout le contenu de ce dossier sur votre site, à l’adresse prévue, en https.\nLe micro des téléphones ne fonctionne qu’en https.\nPour modifier un texte, exportez à nouveau depuis l’atelier et remplacez lieu.json.\n'; return zip(f);
+}
+function resultat(zone, r) {
+  zone.replaceChildren(e('div', { class: 'resultat' }, e('strong', {}, r.serveur ? 'C’est en ligne.' : 'Le dossier est exporté.'), e('p', {}, 'Adresse pour vos visiteurs : ', e('a', { href: r.url, target: '_blank', rel: 'noopener' }, r.url)), e('p', {}, `${r.essai ? 'Essai valable' : 'Valable'} jusqu’au ${new Date(r.fin).toLocaleDateString('fr-FR', { dateStyle: 'long' })}.`), e('div', { class: 'ligne' }, e('button', { type: 'button', class: 'bouton', onclick: () => ouvrirCartel({ url: r.url, nom: projet.nom, langues: paquetCourant().langues }) }, 'Imprimer le cartel'), r.serveur && !r.essai ? e('button', { type: 'button', class: 'lien', onclick: statistiques }, 'Voir les langues utilisées') : null)));
+}
+async function statistiques() {
+  const r = await fetch(`api/lieux/${projet.adresse}/stats`, { headers: { 'x-secret': projet.secret } }), j = await r.json().catch(() => ({})); if (!r.ok) return erreur('Statistiques indisponibles', j.erreur || 'Réessayez dans un instant.');
+  const l = Object.entries(j.langues).sort((a, b) => b[1] - a[1]), max = l[0]?.[1] || 1;
+  dialogue('Langues utilisées', l.length ? [e('p', {}, `${j.total} calages réussis depuis la mise en ligne. Aucune donnée sur les personnes n’est conservée.`), ...l.map(([k, n]) => e('div', { style: 'margin-top:10px' }, e('span', {}, `${LANGUES[k] || k} : ${n}`), e('div', { class: 'barre' }, e('i', { style: `transform:scaleX(${n / max})` }))))] : e('p', {}, 'Personne n’a encore ouvert les sous-titres. Vérifiez que le cartel est visible près de l’écran.'), [['Fermer']]);
+}
+
+/* ---------- Rendu ---------- */
+function depot(petit) {
+  const d = e('div', { class: 'depot' + (petit ? ' petit' : ''), ondragover: (x) => { x.preventDefault(); d.classList.add('survol'); }, ondragleave: () => d.classList.remove('survol'), ondrop: (x) => { x.preventDefault(); x.stopPropagation(); fichiers(x.dataTransfer.files); } },
+    e('h1', {}, 'Déposez une vidéo de votre lieu'), e('p', {}, 'Prenez le fichier réellement diffusé dans la salle. Il reste sur votre ordinateur : seule son empreinte sonore, quelques kilo-octets, sera publiée.'),
+    e('div', { class: 'ligne', style: 'justify-content:center' }, e('button', { type: 'button', class: 'bouton', onclick: () => $('f-video').click() }, 'Choisir une vidéo'), e('button', { type: 'button', class: 'bouton clair', onclick: exemple }, 'Charger l’exemple')));
+  return d;
+}
+function dessiner() {
+  lecteur?.detruire(); lecteur = null; $('nom').value = projet.nom; const m = $('atelier');
+  if (!projet.videos.length) { m.replaceChildren(depot()); return; }
+  if (!video()) actif = projet.videos[0].id; const v = video(), f = films.get(v.id);
+  const film = e('div', { class: 'film' }, f ? e('video', { src: f.url, controls: true, playsinline: true, ontimeupdate: suivre }) : e('div', { class: 'absent' }, e('p', {}, 'Le film n’est pas conservé par l’atelier. Rouvrez-le pour l’aperçu et l’essai du téléphone.'), e('button', { type: 'button', class: 'bouton', onclick: () => { filmPour = v.id; $('f-video').click(); } }, 'Rouvrir le film')));
+  const temps = e('input', { type: 'range', min: 1, max: Math.max(2, v.duree - 1), step: 0.1, value: v.repere?.t ?? 1, id: 'repere', 'aria-label': 'Instant de l’image repère', disabled: !f });
+  const img = e('img', { src: v.repere?.image || '', alt: 'Image repère', style: 'width:150px;border-radius:5px', hidden: !v.repere }), quand = e('span', {}, v.repere ? `à ${minutes(v.repere.t)}` : '');
+  temps.oninput = () => (quand.textContent = `à ${minutes(+temps.value)}`); temps.onchange = async () => { try { v.repere = { t: +temps.value, image: await vignette(films.get(v.id).url, +temps.value) }; img.src = v.repere.image; img.hidden = false; sauver(); majLecteur(); } catch { quand.textContent = 'image indisponible'; } };
+  m.replaceChildren(
+    e('nav', { class: 'ecrans', 'aria-label': 'Vidéos du lieu' }, projet.videos.map((x) => e('button', { type: 'button', 'aria-current': x === v, onclick: () => { actif = x.id; dessiner(); } }, x.repere ? e('img', { src: x.repere.image, alt: '' }) : e('span', { class: 'vide' }), e('span', {}, x.titre, e('small', {}, `${minutes(x.duree)}, ${Object.keys(x.langues).length} langue${Object.keys(x.langues).length > 1 ? 's' : ''}`)))), e('button', { type: 'button', class: 'plus', onclick: () => { filmPour = null; $('f-video').click(); } }, '+ Ajouter une vidéo')),
+    e('div', { class: 'poste' }, e('div', {},
+      e('section', {}, e('h2', {}, 'Le film'), e('div', { class: 'ligne', style: 'margin-bottom:12px' }, e('label', { class: 'etire' }, e('span', { class: 'evite' }, 'Titre de la vidéo'), e('input', { value: v.titre, maxlength: 90, oninput: (x) => { v.titre = x.target.value; sauver(); }, onchange: dessiner })), e('button', { type: 'button', class: 'lien', onclick: () => dialogue('Retirer cette vidéo ?', e('p', {}, `« ${v.titre} » et ses sous-titres seront effacés du projet. Votre fichier vidéo n’est pas touché.`), [['Retirer la vidéo', () => { projet.videos = projet.videos.filter((x) => x !== v); for (const l of Object.keys(projet.langues)) if (!projet.videos.some((x) => x.langues[l])) delete projet.langues[l]; actif = null; sauver(); dessiner(); }], ['Garder', null, true]]) }, 'Retirer')), film, vueDiagnostic(v),
+        e('div', { class: 'diag' }, e('strong', {}, 'Image repère'), e('p', {}, 'Si le micro est refusé ou la vidéo muette, le visiteur touche cette image quand elle apparaît. Choisissez un changement de plan net.'), e('div', { class: 'ligne', style: 'margin-top:10px' }, img, temps, quand))),
+      vueSousTitres(v), vueMise()),
+      e('aside', { class: 'cote' }, e('p', {}, 'Le téléphone d’un visiteur. Choisissez une langue : il écoute vraiment votre film.'), e('div', { class: 'telephone' }, e('div', { id: 'tel' })))));
+  majLecteur();
+}
+let vuI = -1;
+function suivre(x) { const t = x.target.currentTime, r = video()?.langues[langue] || [], i = r.findIndex((y) => t >= y[0] && t < y[1]); if (i === vuI) return; vuI = i; document.querySelectorAll('.rep.ici').forEach((l) => l.classList.remove('ici')); const l = document.querySelector(`.rep[data-i="${i}"]`); if (l) { l.classList.add('ici'); if (!x.target.paused && !l.parentElement.contains(document.activeElement)) l.parentElement.scrollTo({ top: l.offsetTop - l.parentElement.offsetTop - 90, behavior: 'smooth' }); } }
+
+/* ---------- Projet : fichier, exemple, remise à zéro ---------- */
+async function ouvrirProjet(f) { try { const p = JSON.parse(await f.text()); if (p.format !== 'ecoutille/1' || !Array.isArray(p.videos)) throw 0; projet = { ...neuf(), ...p }; actif = langue = null; sauver(); dessiner(); } catch { erreur('Fichier non reconnu', 'Choisissez un fichier .ecoutille enregistré depuis cet atelier.'); } }
+async function exemple() {
+  const faire = async () => {
+    const p = await (await fetch('demo/lieu.json')).json(); projet = { ...neuf(), nom: 'Musée de démonstration', langues: p.langues, videos: p.videos.map((v) => ({ ...v, diag: null })) }; actif = 'maree'; langue = 'fr'; films.clear(); dessiner(); sauver();
+    for (const v of projet.videos) { const b = await (await fetch(`demo/${v.id}.mp4`)).blob(); const { son } = await decoder(b); films.set(v.id, { url: URL.createObjectURL(b), son }); }
+    dessiner(); for (const v of projet.videos) await diagnostiquer(v);
+  };
+  if (projet.videos.length) dialogue('Remplacer le projet en cours ?', e('p', {}, 'L’exemple prendra la place de votre projet. Enregistrez-le d’abord dans un fichier si vous voulez le garder.'), [['Remplacer', faire], ['Annuler', null, true]]); else await faire();
+}
+let filmPour = null;
+$('f-video').onchange = (x) => { const f = x.target.files[0]; x.target.value = ''; if (f) { const p = filmPour; filmPour = null; importer(f, p); } };
+$('f-srt').onchange = (x) => { const f = x.target.files[0]; x.target.value = ''; if (f) importerSrt(f, srtPour); srtPour = null; };
+$('f-projet').onchange = (x) => { const f = x.target.files[0]; x.target.value = ''; if (f) ouvrirProjet(f); };
+$('nom').oninput = (x) => { projet.nom = x.target.value; sauver(); }; $('nom').onchange = () => { if (projet.videos.length) dessiner(); };
+$('enregistrer').onclick = () => { telecharger(new Blob([JSON.stringify(projet)], { type: 'application/json' }), `${accroche(projet.nom) || 'projet'}.ecoutille`); $('menu').open = false; };
+$('ouvrir').onclick = () => { $('f-projet').click(); $('menu').open = false; }; $('exemple').onclick = () => { $('menu').open = false; exemple(); };
+$('vider').onclick = () => { $('menu').open = false; dialogue('Tout effacer ?', e('p', {}, 'Le projet disparaîtra de cet ordinateur. Cette action est définitive, sauf si vous l’avez enregistré dans un fichier.'), [['Tout effacer', () => { projet = neuf(); actif = langue = null; films.clear(); sauver(); dessiner(); }], ['Garder mon projet', null, true]]); };
+document.addEventListener('click', (x) => { if (!$('menu').contains(x.target)) $('menu').open = false; });
+addEventListener('dragover', (x) => x.preventDefault()); addEventListener('drop', (x) => { x.preventDefault(); if (x.dataTransfer.files.length) fichiers(x.dataTransfer.files); });
+
+window.atelier = { get projet() { return projet; }, films };
+serveur = await fetch('api/etat').then((r) => (r.ok ? r.json() : null)).then((j) => (j?.ok ? j : null)).catch(() => null);
+try { const p = await new Promise(async (ok, non) => { const r = (await base).transaction('p').objectStore('p').get('courant'); r.onsuccess = () => ok(r.result); r.onerror = non; }); if (p?.format) { projet = { ...neuf(), ...p }; $('garde').textContent = 'Projet retrouvé sur cet ordinateur'; } } catch { /* stockage indisponible */ }
+dessiner();

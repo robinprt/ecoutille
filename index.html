@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Écoutille : vos vidéos sous-titrées dans la langue de chaque visiteur</title>
+<meta name="description" content="Le visiteur scanne un code, son téléphone reconnaît le film à l'oreille et affiche les sous-titres au bon instant, dans sa langue. Sans application ni matériel.">
+<meta name="robots" content="noindex">
+<meta property="og:title" content="Écoutille"><meta property="og:description" content="Vos vidéos parlent la langue de chaque visiteur. Sans application, sans câble."><meta property="og:image" content="demo/maree.jpg">
+<meta name="theme-color" content="#b9d8c6">
+<link rel="icon" href="icone.svg" type="image/svg+xml">
+<link rel="preload" href="polices/atkinson-hyperlegible-next-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css"><link rel="stylesheet" href="lecteur.css">
+</head>
+<body>
+<a class="evite" href="#contenu">Aller au contenu</a>
+<header class="entete">
+  <a class="marque" href="./"><img src="icone.svg" alt="">Écoutille</a>
+  <nav aria-label="Principale"><a href="#principe">Principe</a><a href="#tarifs">Tarifs</a><a href="#questions">Questions</a><a class="garde" href="studio.html">Atelier</a></nav>
+</header>
+<main id="contenu">
+<section class="salle" aria-labelledby="titre">
+  <div class="accroche">
+    <h1 id="titre">Vos vidéos parlent la langue de chaque visiteur.</h1>
+    <div>
+      <p>Le visiteur scanne un code. Son téléphone écoute l’écran quelques secondes, reconnaît le film et affiche les sous-titres au bon instant. Sans application, sans câble, sans toucher à votre lecteur vidéo.</p>
+      <div class="actions"><a class="bouton" href="studio.html">Essayer avec ma vidéo</a><a class="bouton clair" href="#tarifs">Voir les tarifs</a></div>
+    </div>
+  </div>
+  <div class="piece">
+    <div class="accrochage">
+      <div class="ecran">
+        <video id="film" playsinline preload="metadata" poster="demo/maree.jpg" src="demo/maree.mp4"></video>
+        <button class="lancer" id="lancer" type="button"><svg viewBox="0 0 92 92" aria-hidden="true"><circle cx="46" cy="46" r="44" fill="#ffd84d"/><path d="M37 28v36l29-18z" fill="#2b1846"/></svg>Lancer le film, avec le son</button>
+      </div>
+      <div class="cartel" id="cartel"><b>Sous-titres<br>Subtitles<br>字幕</b><div id="qr"></div><span id="qr-texte">Scannez : votre téléphone entendra vraiment ce film.</span></div>
+      <div class="telephone" aria-label="Téléphone d’un visiteur"><div id="tel"></div></div>
+    </div>
+    <div class="pupitre">
+      <button type="button" id="saut">Avancer au hasard</button>
+      <button type="button" id="autre">Changer de film</button>
+      <label>Bruit de la salle <input type="range" id="bruit" min="0" max="100" value="0"></label>
+      <p class="mesure" id="mesure" role="status">Le téléphone n’est relié au film que par le son.</p>
+    </div>
+  </div>
+</section>
+
+<section class="mur nuit" id="principe">
+  <h2>Le film devient son propre repère.</h2>
+  <canvas class="ciel" id="ciel" role="img" aria-label="Empreinte sonore du film de démonstration : chaque point est un son saillant, à son instant et à sa hauteur."></canvas>
+  <ol class="trois">
+    <li><h3>Une empreinte, calculée chez vous</h3><p>Dans l’atelier, votre navigateur relève les sons saillants du film. Ces points suffisent à le reconnaître. La vidéo ne quitte jamais votre ordinateur.</p></li>
+    <li><h3>Quelques secondes d’écoute</h3><p>Le téléphone relève les mêmes points dans la salle et cherche leur alignement. Il sait quel film passe, et où il en est. Un seul code suffit pour tous vos écrans.</p></li>
+    <li><h3>Puis le micro se coupe</h3><p>Les sous-titres suivent le film à l’horloge. Si le navigateur le permet, le téléphone réécoute brièvement de temps en temps pour rester juste ; sinon il propose de se recaler à la fin du film. Aucun son n’est enregistré ni envoyé.</p></li>
+  </ol>
+</section>
+
+<section class="mur blanc">
+  <h2>Ce que cela change dans vos salles</h2>
+  <div class="lieux">
+    <div><h3>Musées et expositions</h3><p>Un documentaire tourne en boucle, en français. La visiteuse coréenne arrive au milieu : elle lit la suite, à partir de la bonne phrase.</p></div>
+    <div><h3>Festivals et ciné-clubs</h3><p>Une copie sans sous-titres pour sourds et malentendants devient lisible au fond de la poche de ceux qui en ont besoin, sans rien imposer à l’écran.</p></div>
+    <div><h3>Monuments et centres d’interprétation</h3><p>Un vieux lecteur, une boucle sur clé USB, un projecteur au plafond : rien à remplacer, rien à connecter.</p></div>
+    <div><h3>Salons et showrooms</h3><p>Un seul film sur le stand, dix langues dans les mains des visiteurs. Le code change de langue, pas le montage.</p></div>
+  </div>
+</section>
+
+<section class="mur" style="background:var(--celadon)">
+  <h2>Quatre façons de sous-titrer un écran</h2>
+  <div class="defile"><table>
+    <thead><tr><th scope="col"><span class="evite">Critère</span></th><th scope="col">Sous-titres incrustés</th><th scope="col">Appareils prêtés</th><th scope="col">Service relié au lecteur</th><th scope="col" class="nous" style="background:#fff">Écoutille</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Langues</th><td>Une ou deux à la fois</td><td>Selon l’appareil</td><td>Sans limite</td><td class="nous" style="background:#fff">Sans limite</td></tr>
+      <tr><th scope="row">Matériel à installer</th><td>Aucun</td><td>Appareils, recharge, nettoyage</td><td>Lecteur vidéo connecté à internet</td><td class="nous" style="background:#fff">Aucun</td></tr>
+      <tr><th scope="row">Ce que fait le visiteur</th><td>Rien</td><td>Emprunte et rend</td><td>Scanne</td><td class="nous" style="background:#fff">Scanne, autorise le micro</td></tr>
+      <tr><th scope="row">Changer un texte</th><td>Refaire l’export vidéo</td><td>Passer par le prestataire</td><td>En ligne</td><td class="nous" style="background:#fff">Dans l’atelier, sans toucher au film</td></tr>
+      <tr><th scope="row">Point faible</th><td>Encombre l’image pour tous</td><td>Coût et file d’attente</td><td>Dépend du réseau de la salle</td><td class="nous" style="background:#fff">Le film doit s’entendre, sinon calage par image</td></tr>
+    </tbody></table></div>
+</section>
+
+<section class="mur or" id="tarifs">
+  <h2>Un prix affiché, pas un devis</h2>
+  <div class="offres">
+    <article><h3>Essai</h3><p class="prix">0 €<small>sans carte ni inscription</small></p><ul><li>L’atelier complet, dans votre navigateur</li><li>Diagnostic d’écoute de vos vidéos</li><li>Aperçu sur un téléphone simulé</li></ul><a class="bouton clair" href="studio.html">Ouvrir l’atelier</a></article>
+    <article><h3>Exposition</h3><p class="prix">240 € HT<small>pour 4 mois, en un paiement</small></p><ul><li>5 vidéos, toutes les langues</li><li>Mise en ligne et code à imprimer</li><li>Textes modifiables à tout moment</li></ul><a class="bouton" href="commander.html?offre=exposition">Commander</a></article>
+    <article class="fort"><h3>Lieu</h3><p class="prix">590 € HT<small>par an, sans tacite reconduction</small></p><ul><li>15 vidéos, toutes les langues</li><li>Un seul code pour tout le lieu</li><li>Langues réellement utilisées, sans suivi des personnes</li><li>Export à héberger chez vous si vous partez</li></ul><a class="bouton" href="commander.html?offre=lieu">Commander</a></article>
+  </div>
+  <p class="note">Pas de sous-titres ? La mise en service les prépare pour vous : 120 € HT par vidéo de dix minutes au plus, transcription, découpage et trois langues en traduction automatique, que vous validez avant publication. Une relecture par un traducteur se chiffre à part.</p>
+</section>
+
+<section class="mur blanc" id="questions">
+  <h2>Questions avant d’acheter</h2>
+  <div>
+    <details open><summary>Et si la salle est bruyante ?</summary><p>Nous avons simulé une salle réverbérante avec un brouhaha aussi fort que le film. Sur 24 essais, le téléphone s’est calé 24 fois, en 5 secondes environ, contre 2 secondes dans une salle calme. Ce sont des essais en laboratoire : l’atelier fait passer le même diagnostic à votre vidéo, puis vous le vérifiez dans votre salle.</p></details>
+    <details><summary>Et si ma vidéo est muette, ou diffusée au casque ?</summary><p>Le téléphone ne peut pas l’entendre. Le visiteur touche alors une image repère au moment où elle apparaît à l’écran. C’est un geste de plus, mais les sous-titres sont calés. Si votre lieu ne compte que des vidéos muettes, Écoutille n’est pas le meilleur choix.</p></details>
+    <details><summary>Le micro enregistre-t-il les visiteurs ?</summary><p>Non. Le son est transformé en points dans le téléphone, puis oublié. Il n’est ni stocké ni transmis. Le micro s’ouvre quelques secondes, avec l’accord du visiteur, et il peut refuser : le calage par image reste disponible.</p></details>
+    <details><summary>Faut-il du réseau dans la salle ?</summary><p>Il en faut un peu pour ouvrir la page : environ 70 Ko pour nos deux films de démonstration, de l’ordre d’un demi-mégaoctet pour quinze films de cinq minutes en sept langues. Ensuite, tout se passe dans le téléphone.</p></details>
+    <details><summary>Que se passe-t-il si nous arrêtons ?</summary><p>L’atelier exporte votre lieu dans un dossier autonome, que vous pouvez déposer sur votre propre site. Vos sous-titres restent à vous, au format SRT.</p></details>
+    <details><summary>Quelles vidéos ne conviennent pas ?</summary><p>Un film projeté à une autre vitesse que le fichier d’origine, par exemple 24 images par seconde passées à 25, n’est pas reconnu : il faut préparer l’atelier avec la version réellement diffusée. Un film dont la musique se répète à l’identique demande une écoute plus longue.</p></details>
+  </div>
+</section>
+</main>
+<footer class="pied"><a class="marque" href="./"><img src="icone-claire.svg" alt="">Écoutille</a><a href="aide.html">Mode d’emploi</a><a href="commander.html">Commander</a><a href="mentions.html">Mentions et confidentialité</a></footer>
+<script type="module" src="demo.js"></script>
+</body>
+</html>
