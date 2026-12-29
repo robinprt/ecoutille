@@ -80,7 +80,7 @@ export class Lecteur {
   }
 
   choisir(l) {
-    this.langue = l;
+    this.langue = l; this.evenement?.('choix', {});
     if (this.cal) { this.#afficher(); return; }
     this.ecouter();
   }
@@ -98,6 +98,7 @@ export class Lecteur {
     try {
       await this.source.ouvrir();
     } catch (e) {
+      if (e?.name === 'NotAllowedError') this.evenement?.('refus', {});
       if (tour === this.tour) this.parImage(t.refus);
       return;
     }
