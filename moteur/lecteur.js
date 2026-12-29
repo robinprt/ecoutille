@@ -63,7 +63,7 @@ export class Lecteur {
 
   /* ---------- 1. Choix de la langue ---------- */
   accueil() {
-    this.#arret();
+    this.#arret(); this.seul = null;
     const dispo = Object.keys(this.paquet.langues);
     const voulue = [this.langue, ...(navigator.languages || [])].filter(Boolean).map((l) => l.toLowerCase());
     const pref = voulue.map((l) => dispo.find((d) => d.toLowerCase() === l) || dispo.find((d) => d.slice(0, 2) === l.slice(0, 2))).find(Boolean) || dispo[0];
@@ -85,6 +85,7 @@ export class Lecteur {
 
   /* ---------- 2. Écoute ---------- */
   async ecouter() {
+    if (!this.index.videos.some((v) => v.pics.length)) return this.parImage(); // films muets : le micro ne servirait à rien
     this.#arret();
     const tour = this.tour;
     const jauge = el('div', { class: 'l-ondes', 'aria-hidden': 'true' }, ...Array.from({ length: 5 }, () => el('i')));
@@ -102,6 +103,7 @@ export class Lecteur {
     const debut = performance.now();
     this.minuteur = setInterval(() => {
       const s = (performance.now() - debut) / 1000;
+      if (s > 8) this.seul = null; // le visiteur a pu changer de salle
       if (s > 5) aide.textContent = t.approche;
       if (s > PATIENCE_S) { aide.textContent = `${t.rien} ${t.approche}`; image.hidden = !this.#reperes().length; }
       if (s > 40) this.parImage(t.rien);
@@ -115,16 +117,17 @@ export class Lecteur {
   async #oreille(trouve, niveau, max = Infinity) {
     this.#finEcoute();
     const jeton = (this.enEcoute = { couper: null, fini: false });
-    let e = new Ecoute(this.index, this.source.freq), fin = max, premier = null;
+    let e = new Ecoute(this.index, this.source.freq, this.seul), fin = max, premier = null, pour = this.seul;
     const couper = await this.source.ecouter((bloc) => {
       if (jeton.fini) return;
       const recu = performance.now();
+      if (!premier && pour !== this.seul) { pour = this.seul; e = new Ecoute(this.index, this.source.freq, pour); }
       const r = e.pousser(bloc);
       if (!premier) niveau?.(e.niveau);
       if (r && !premier) { premier = r; fin = e.secondes + CONFIRMATION_S; trouve({ ...r, recu }); }
       else if (r && this.cal && (r.video !== this.cal.video || Math.abs(this.#ecart(r, recu)) > 0.25)) this.#caler({ ...r, recu });
       if (e.secondes > fin) this.#finEcoute(jeton);
-      else if (!premier && e.secondes > 20) e = new Ecoute(this.index, this.source.freq); // repart à neuf si le film a changé
+      else if (!premier && e.secondes > 20) e = new Ecoute(this.index, this.source.freq, this.seul); // repart à neuf si le film a changé
     });
     if (jeton.fini) couper(); else jeton.couper = couper;
   }
@@ -149,19 +152,28 @@ export class Lecteur {
   }
 
   /* ---------- 2 bis. Calage par l'image, sans micro ---------- */
-  #reperes() { return this.paquet.videos.filter((v) => v.repere); }
+  #reperes() { return this.paquet.videos.filter((v) => v.repere && (!this.seul || v.id === this.seul)); }
   parImage(message) {
     this.#arret();
     const t = textes(this.langue), reps = this.#reperes();
     this.#vue('image',
       message ? el('p', { class: 'l-alerte', role: 'alert' }, message) : null,
       reps.length ? el('h1', {}, t.imageAide) : null,
-      el('div', { class: 'l-images' }, ...reps.map((v) => el('button', { type: 'button', onclick: () => {
+      el('div', { class: `l-images${reps.length > 4 ? ' dense' : ''}` }, ...reps.map((v) => el('button', { type: 'button', onclick: () => {
         this.#caler({ video: this.index.videos.find((x) => x.id === v.id), position: v.repere.t });
         this.sansMicro = true; this.evenement?.('cale', { langue: this.langue, video: v.id, secondes: 0, image: true }); this.#afficher();
       } }, el('img', { src: v.repere.image, alt: '' }), el('span', {}, this.#titre(v))))),
       el('button', { type: 'button', class: 'l-second', onclick: () => { this.sansMicro = false; this.ecouter(); } }, t.encore),
       this.#retour(t));
+  }
+  /** Deux écrans sonores proches : le visiteur dit lequel il regarde, on n'écoute plus que celui-là. */
+  choisirFilm() {
+    const t = textes(this.langue);
+    this.#vue('image', el('h1', {}, t.lequel),
+      el('div', { class: `l-images${this.paquet.videos.length > 4 ? ' dense' : ''}` }, ...this.paquet.videos.map((v) => el('button', { type: 'button', onclick: () => {
+        this.seul = v.id; if (this.sansMicro) this.parImage(); else this.ecouter();
+      } }, v.repere ? el('img', { src: v.repere.image, alt: '' }) : null, el('span', {}, this.#titre(v))))),
+      el('button', { type: 'button', class: 'l-retour', onclick: () => this.#afficher() }, t.retour));
   }
   #retour(t) { return el('button', { type: 'button', class: 'l-retour', onclick: () => this.accueil() }, t.langue); }
   #titre(v) { return v.titres?.[this.langue] || v.titre; }
@@ -174,15 +186,16 @@ export class Lecteur {
     const avant = el('p', { class: 'l-avant', 'aria-hidden': 'true' });
     const texte = el('p', { class: 'l-texte', 'aria-live': 'polite' });
     const fil = el('i');
-    const titre = el('p', { class: 'l-titre' });
-    const bouton = (nom, ico, action, contenu) => el('button', { type: 'button', 'aria-label': nom, title: nom, onclick: action }, ico ? icone(ico) : contenu);
+    const titre = el('h1', {}), tete = el('div', { class: 'l-titre' }, titre);
+    if (this.paquet.videos.length > 1) tete.append(el('button', { type: 'button', onclick: () => this.choisirFilm() }, t.autre));
+    const bouton = (nom, ico, action, contenu) => el('button', { type: 'button', 'aria-label': nom, title: nom, onclick: action }, ico ? icone(ico) : el('bdi', { dir: 'ltr' }, contenu));
     const voixDispo = 'speechSynthesis' in window && !this.embarque;
     const voix = voixDispo ? bouton(t.voix, 'voix', () => { this.lireVoix = !this.lireVoix; voix.setAttribute('aria-pressed', this.lireVoix); if (!this.lireVoix) speechSynthesis.cancel(); }) : null;
     voix?.setAttribute('aria-pressed', !!this.lireVoix);
     const recaler = bouton(t.recaler, 'recaler', () => (this.sansMicro ? this.parImage() : this.ecouter()));
     recaler.append(el('span', { 'aria-hidden': 'true' }, t.recaler));
     this.#vue('texte',
-      el('div', { class: 'l-fil' }, fil), titre,
+      el('div', { class: 'l-fil' }, fil), tete,
       el('div', { class: 'l-scene' }, avant, texte),
       el('div', { class: 'l-outils' },
         bouton(t.moins, null, () => this.#tailler(-0.15), 'A−'), bouton(t.plus, null, () => this.#tailler(0.15), 'A+'), voix,

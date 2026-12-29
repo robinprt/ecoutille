@@ -1,3 +1,4 @@
+import { CONFIG } from './config.js';
 import { Lecteur } from './moteur/lecteur.js';
 import { Haut_parleur } from './moteur/sources.js';
 import { Reechantillonneur, FREQ } from './moteur/empreinte.js';
@@ -50,6 +51,11 @@ const travail = (message, progres) => new Promise((ok, non) => {
   w.onmessage = ({ data }) => { if (data.progres != null) progres?.(data.progres); else { w.terminate(); data.erreur ? non(new Error(data.erreur)) : ok(data.fini); } };
   w.onerror = (x) => { w.terminate(); non(new Error(x.message || 'Calcul interrompu')); }; w.postMessage(message);
 });
+/** Durée d'un film que le navigateur sait afficher mais qui n'a pas de son. */
+const dureeImage = (fichier) => new Promise((ok) => {
+  const v = document.createElement('video'), url = URL.createObjectURL(fichier), fin = (d) => { URL.revokeObjectURL(url); ok(d); };
+  v.muted = true; v.preload = 'auto'; v.onloadeddata = () => fin(v.videoWidth && Number.isFinite(v.duration) ? v.duration : 0); v.onerror = () => fin(0); setTimeout(() => fin(0), 8000); v.src = url;
+});
 async function vignette(url, t) {
   const v = e('video', { muted: true, playsinline: true, preload: 'auto', src: url }); v.muted = true;
   await new Promise((ok, non) => { v.onloadeddata = ok; v.onerror = non; setTimeout(non, 8000); });
@@ -64,10 +70,10 @@ async function importer(fichier, remplace) {
   $('atelier').replaceChildren(e('div', { class: 'depot' }, e('h1', {}, fichier.name), etat, e('div', { class: 'barre', style: 'width:min(420px,80%)' }, barre)));
   const avance = (p) => (barre.style.transform = `scaleX(${p})`);
   try {
-    const { son, duree } = await decoder(fichier).catch(() => { throw new Error('Ce navigateur ne sait pas lire le son de ce fichier. Essayez un MP4, ou exportez la bande-son en MP3 ou WAV.'); });
+    const { son, duree } = await decoder(fichier).catch(async () => { const d = await dureeImage(fichier); if (d) return { son: null, duree: d }; throw new Error('Ce navigateur ne sait pas lire le son de ce fichier. Essayez un MP4, ou exportez la bande-son en MP3 ou WAV.'); });
     if (duree < 8) throw new Error('Cette vidéo dure moins de 8 secondes : c’est trop court pour que le téléphone s’y repère.');
     etat.textContent = 'Relevé de l’empreinte sonore…';
-    const { pics, nombre } = await travail({ type: 'empreinte', son }, avance);
+    const { pics, nombre } = son ? await travail({ type: 'empreinte', son }, avance) : { pics: '', nombre: 0 }; // film sans piste son : calage par l'image
     const url = URL.createObjectURL(fichier);
     if (remplace) {
       const v = projet.videos.find((x) => x.id === remplace);
@@ -151,10 +157,11 @@ function vueSousTitres(v) {
   const ls = Object.keys(v.langues); if (!ls.includes(langue)) langue = ls[0] || null;
   const actions = e('div', { class: 'ligne', style: 'margin:12px 0' });
   const s = e('section', {}, e('h2', {}, 'Les sous-titres'));
-  if (!ls.length) { s.append(e('div', { class: 'vide-reps' }, e('p', {}, 'Commencez par la langue du film. Vous ajouterez les traductions ensuite.'), e('div', { class: 'ligne' }, e('button', { type: 'button', class: 'bouton', onclick: () => $('f-srt').click() }, 'Importer un fichier SRT ou VTT'), e('button', { type: 'button', class: 'bouton clair', id: 'transcrire', onclick: () => transcrire(v) }, 'Transcrire automatiquement'), e('button', { type: 'button', class: 'lien', onclick: ajouterLangue }, 'Saisir à la main')))); return s; }
+  if (!ls.length) { s.append(e('div', { class: 'vide-reps' }, e('p', {}, 'Commencez par la langue du film. Vous ajouterez les traductions ensuite.'), e('div', { class: 'ligne' }, e('button', { type: 'button', class: 'bouton', onclick: () => $('f-srt').click() }, 'Importer un fichier SRT ou VTT'), v.muette ? null : e('button', { type: 'button', class: 'bouton clair', id: 'transcrire', onclick: () => transcrire(v) }, 'Transcrire automatiquement'), e('button', { type: 'button', class: 'lien', onclick: ajouterLangue }, 'Saisir à la main')))); return s; }
   const ref = ls[0], reps = v.langues[langue], refs = v.langues[ref];
-  s.append(e('div', { class: 'onglets', role: 'tablist', 'aria-label': 'Langues' }, ls.map((l) => e('button', { type: 'button', role: 'tab', 'aria-selected': l === langue, onclick: () => { langue = l; dessiner(); } }, projet.langues[l] || LANGUES[l])), e('button', { type: 'button', onclick: ajouterLangue }, '+ Ajouter une langue')));
+  s.append(e('div', { class: 'onglets' }, e('div', { class: 'liste', role: 'tablist', 'aria-label': 'Langues' }, ls.map((l) => e('button', { type: 'button', role: 'tab', 'aria-selected': l === langue, onclick: () => { langue = l; dessiner(); } }, projet.langues[l] || LANGUES[l]))), e('button', { type: 'button', class: 'plus-langue', onclick: ajouterLangue }, '+ Ajouter une langue')));
   const restant = e('span', { class: 'faute' }), compter = () => { const n = reps.filter((r) => !r[2].trim()).length; restant.textContent = n ? `${n} ligne${n > 1 ? 's' : ''} à remplir` : ''; }; compter();
+  if (!reps.length) s.append(e('p', { class: 'invite' }, 'Lancez le film, mettez-le en pause au début d’une phrase, puis ajoutez une ligne.'));
   actions.append(e('button', { type: 'button', class: 'bouton clair', onclick: () => { const t = +(document.querySelector('.film video')?.currentTime || reps.at(-1)?.[1] || 0).toFixed(2); reps.push([t, +(t + 3).toFixed(2), '']); reps.sort((a, b) => a[0] - b[0]); sauver(); dessiner(); } }, 'Ajouter une ligne ici'),
     e('button', { type: 'button', class: 'lien', onclick: () => { srtPour = langue; $('f-srt').click(); } }, 'Remplacer par un fichier'), e('button', { type: 'button', class: 'lien', onclick: () => telecharger(new Blob([ecrireSrt(reps)], { type: 'text/plain' }), `${accroche(v.titre)}.${langue}.srt`) }, 'Exporter en SRT'),
     e('button', { type: 'button', class: 'lien', onclick: () => dialogue('Retirer cette langue ?', e('p', {}, `Les ${reps.length} lignes en ${LANGUES[langue]} seront effacées de cette vidéo.`), [['Retirer la langue', () => { delete v.langues[langue]; if (!projet.videos.some((x) => x.langues[langue])) delete projet.langues[langue]; langue = null; sauver(); dessiner(); }], ['Garder', null, true]]) }, 'Retirer la langue'),
@@ -206,11 +213,11 @@ function vueMise() {
   const s = e('section', { class: 'mise' }, e('h2', {}, 'La mise en salle'));
   if (!n) { s.append(e('p', {}, 'Il manque des sous-titres : ajoutez-en à au moins une vidéo pour préparer le code à imprimer.')); return s; }
   const lic = e('input', { id: 'licence', value: projet.licence, placeholder: 'ECO-…', autocomplete: 'off', spellcheck: 'false' }), faute = e('p', { class: 'faute', role: 'alert' });
-  const adr = e('input', { id: 'adresse', value: projet.adresse || accroche(projet.nom), placeholder: serveur ? 'musee-de-la-mer' : 'https://www.votre-site.fr/sous-titres/' });
+  const adr = e('input', { id: 'adresse', value: projet.adresse || (serveur ? accroche(projet.nom) : CONFIG.contact && projet.nom ? new URL(`l/${accroche(projet.nom)}/`, location.href).href : ''), placeholder: serveur ? 'musee-de-la-mer' : 'https://www.votre-site.fr/sous-titres/' });
   const nbl = Object.keys(p.langues).length;
   s.append(e('p', {}, `${n} vidéo${n > 1 ? 's' : ''}, ${nbl} langue${nbl > 1 ? 's' : ''}. Un seul code servira pour tous vos écrans.`),
     e('label', { class: 'champ' }, e('span', {}, 'Code de licence'), lic, e('small', {}, 'Sans licence, vous publiez un essai : une vidéo, 14 jours, pour vérifier dans votre salle. ', e('a', { href: 'commander.html' }, 'Commander une licence'))),
-    e('label', { class: 'champ' }, e('span', {}, serveur ? 'Adresse courte' : 'Adresse où vous déposerez le dossier'), adr, e('small', {}, serveur ? `Vos visiteurs ouvriront ${new URL('l/', location.href).href}…` : 'Le dossier exporté contient tout : votre webmestre le dépose tel quel sur votre site, en https.')),
+    e('label', { class: 'champ' }, e('span', {}, serveur ? 'Adresse courte' : 'Adresse où vous déposerez le dossier'), adr, e('small', {}, serveur ? `Vos visiteurs ouvriront ${new URL('l/', location.href).href}…` : CONFIG.contact ? `Gardez cette adresse et envoyez le dossier à ${CONFIG.contact} : nous le mettons en ligne. Ou indiquez une adresse de votre propre site, où votre webmestre le déposera.` : 'Le dossier exporté contient tout : votre webmestre le dépose tel quel sur votre site, en https.')),
     faute, e('div', { class: 'ligne', style: 'margin-top:18px' }, e('button', { type: 'button', class: 'bouton', id: 'publier', onclick: async (x) => { faute.textContent = ''; x.target.disabled = true; try { await publier(lic.value, adr.value.trim(), zone); } catch (y) { faute.textContent = y.message; } x.target.disabled = false; } }, serveur ? 'Publier' : 'Exporter le dossier')), zone);
   if (projet.publie) resultat(zone, projet.publie);
   return s;
@@ -266,7 +273,7 @@ function dessiner() {
   m.replaceChildren(
     e('nav', { class: 'ecrans', 'aria-label': 'Vidéos du lieu' }, projet.videos.map((x) => e('button', { type: 'button', 'aria-current': x === v, onclick: () => { actif = x.id; dessiner(); } }, x.repere ? e('img', { src: x.repere.image, alt: '' }) : e('span', { class: 'vide' }), e('span', {}, x.titre, e('small', {}, `${minutes(x.duree)}, ${Object.keys(x.langues).length} langue${Object.keys(x.langues).length > 1 ? 's' : ''}`)))), e('button', { type: 'button', class: 'plus', onclick: () => { filmPour = null; $('f-video').click(); } }, '+ Ajouter une vidéo')),
     e('div', { class: 'poste' }, e('div', {},
-      e('section', {}, e('h2', {}, 'Le film'), e('div', { class: 'ligne', style: 'margin-bottom:12px' }, e('label', { class: 'etire' }, e('span', { class: 'evite' }, 'Titre de la vidéo'), e('input', { value: v.titre, maxlength: 90, oninput: (x) => { v.titre = x.target.value; sauver(); }, onchange: dessiner })), e('button', { type: 'button', class: 'lien', onclick: () => dialogue('Retirer cette vidéo ?', e('p', {}, `« ${v.titre} » et ses sous-titres seront effacés du projet. Votre fichier vidéo n’est pas touché.`), [['Retirer la vidéo', () => { projet.videos = projet.videos.filter((x) => x !== v); for (const l of Object.keys(projet.langues)) if (!projet.videos.some((x) => x.langues[l])) delete projet.langues[l]; actif = null; sauver(); dessiner(); }], ['Garder', null, true]]) }, 'Retirer')), film, vueDiagnostic(v),
+      e('h1', { class: 'evite' }, 'Atelier, ' + (projet.nom || 'nouveau lieu')), e('section', {}, e('h2', {}, 'Le film'), e('div', { class: 'ligne', style: 'margin-bottom:12px' }, e('label', { class: 'etire' }, e('span', { class: 'evite' }, 'Titre de la vidéo'), e('input', { value: v.titre, maxlength: 90, oninput: (x) => { v.titre = x.target.value; sauver(); }, onchange: dessiner })), e('button', { type: 'button', class: 'lien', onclick: () => dialogue('Retirer cette vidéo ?', e('p', {}, `« ${v.titre} » et ses sous-titres seront effacés du projet. Votre fichier vidéo n’est pas touché.`), [['Retirer la vidéo', () => { projet.videos = projet.videos.filter((x) => x !== v); for (const l of Object.keys(projet.langues)) if (!projet.videos.some((x) => x.langues[l])) delete projet.langues[l]; actif = null; sauver(); dessiner(); }], ['Garder', null, true]]) }, 'Retirer')), film, vueDiagnostic(v),
         e('div', { class: 'diag' }, e('strong', {}, 'Image repère'), e('p', {}, 'Si le micro est refusé ou la vidéo muette, le visiteur touche cette image quand elle apparaît. Choisissez un changement de plan net.'), e('div', { class: 'ligne', style: 'margin-top:10px' }, img, temps, quand))),
       vueSousTitres(v), vueMise()),
       e('aside', { class: 'cote' }, e('p', {}, 'Le téléphone d’un visiteur. Choisissez une langue : il écoute vraiment votre film.'), e('div', { class: 'telephone' }, e('div', { id: 'tel' })))));

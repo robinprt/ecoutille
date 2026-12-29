@@ -43,8 +43,10 @@ export class Index {
  * vidéo (en secondes) au moment du dernier échantillon reçu.
  */
 export class Ecoute {
-  constructor(index, freqEntree) {
+  /** seul : identifiant d'un film, quand le visiteur a dit lequel il regarde. */
+  constructor(index, freqEntree, seul) {
     this.index = index;
+    this.seul = seul == null ? -1 : index.videos.findIndex((v) => v.id === seul);
     this.re = new Reechantillonneur(freqEntree);
     this.ex = new Extracteur();
     this.pics = [];
@@ -87,6 +89,7 @@ export class Ecoute {
         const l = this.index.table.get(cle(f1, df, dt + e));
         if (!l) continue;
         for (let k = 0; k < l.length; k += 2) {
+          if (this.seul >= 0 && l[k] !== this.seul) continue;
           const m = votes[l[k]], d = l[k + 1] - t1;
           m.set(d, (m.get(d) || 0) + (e === 0 ? 1 : 0.6));
         }
