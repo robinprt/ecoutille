@@ -265,12 +265,14 @@ function majLecteur() {
 }
 
 /* ---------- Mise en salle ---------- */
+// Quitter un champ ne redessine jamais la page : le clic suivant (« Exporter ») serait perdu.
+const adresseProposee = () => (serveur ? accroche(projet.nom) : CONFIG.contact && projet.nom ? new URL(`l/${accroche(projet.nom)}/`, location.href).href : '');
 function vueMise() {
   const p = paquetCourant(), n = p.videos.length, zone = e('div');
   const s = e('section', { class: 'mise' }, e('h2', {}, 'La mise en salle'));
   if (!n) { s.append(e('p', {}, 'Il manque des sous-titres : ajoutez-en à au moins une vidéo pour préparer le code à imprimer.')); return s; }
-  const lic = e('input', { id: 'licence', value: projet.licence, placeholder: 'ECO-…', autocomplete: 'off', spellcheck: 'false' }), faute = e('p', { class: 'faute', role: 'alert' });
-  const adr = e('input', { id: 'adresse', value: projet.adresse || (serveur ? accroche(projet.nom) : CONFIG.contact && projet.nom ? new URL(`l/${accroche(projet.nom)}/`, location.href).href : ''), placeholder: serveur ? 'musee-de-la-mer' : 'https://www.votre-site.fr/sous-titres/' });
+  const lic = e('input', { id: 'licence', value: projet.licence, oninput: (x) => { projet.licence = x.target.value.trim(); sauver(); }, placeholder: 'ECO-…', autocomplete: 'off', spellcheck: 'false' }), faute = e('p', { class: 'faute', role: 'alert' });
+  const adr = e('input', { id: 'adresse', value: projet.adresse || adresseProposee(), oninput: (x) => { projet.adresse = x.target.value.trim(); sauver(); }, placeholder: serveur ? 'musee-de-la-mer' : 'https://www.votre-site.fr/sous-titres/' });
   const nbl = Object.keys(p.langues).length;
   s.append(e('p', {}, `${n} vidéo${n > 1 ? 's' : ''}, ${nbl} langue${nbl > 1 ? 's' : ''}. Un seul code servira pour tous vos écrans.`),
     e('label', { class: 'champ' }, e('span', {}, 'Code de licence'), lic, e('small', {}, 'Sans licence, vous publiez un essai : une vidéo, 14 jours, pour vérifier dans votre salle. ', e('a', { href: 'commander.html' }, 'Commander une licence'))),
@@ -282,7 +284,7 @@ function vueMise() {
 async function publier(code, adresse, zone) {
   projet.licence = code.trim(); projet.adresse = adresse; let p, lic = null;
   if (projet.licence) { lic = await lireLicence(projet.licence, CLE_PUBLIQUE); p = paquetCourant({ fin: lic.fin }); if (p.videos.length > lic.videos) throw new Error(`Votre licence couvre ${lic.videos} vidéos, ce lieu en compte ${p.videos.length}. Retirez-en, ou passez à l’offre Lieu.`); }
-  else { const d = new Date(Date.now() + 14 * 864e5); p = paquetCourant({ fin: d.toISOString().slice(0, 10), essai: true }); const v = p.videos.find((x) => x.id === actif) || p.videos[0]; p.videos = [v]; p.langues = Object.fromEntries(Object.entries(p.langues).filter(([l]) => v.langues[l])); }
+  else { const d = new Date(Date.now() + 14 * 864e5); p = paquetCourant({ fin: d.toISOString().slice(0, 10), essai: true }); const v = p.videos.find((x) => x.id === actif) || p.videos[0]; p.videos = [v]; if (v.apres?.film) v.apres = null; p.langues = Object.fromEntries(Object.entries(p.langues).filter(([l]) => v.langues[l])); }
   if (!projet.nom) throw new Error('Donnez un nom à votre lieu, en haut de la page : vos visiteurs le verront.');
   if (serveur) {
     if (!/^[a-z0-9][a-z0-9-]{2,39}$/.test(adresse)) throw new Error('L’adresse courte accepte 3 à 40 lettres sans accent, chiffres et tirets.');
@@ -336,7 +338,7 @@ function redessiner() {
   m.replaceChildren(
     e('nav', { class: 'ecrans', 'aria-label': 'Vidéos du lieu' }, projet.videos.map((x) => e('button', { type: 'button', 'aria-current': x === v, onclick: () => { actif = x.id; dessiner(); } }, x.repere ? e('img', { src: x.repere.image, alt: '' }) : e('span', { class: 'vide' }), e('span', {}, x.titre, e('small', {}, `${minutes(x.duree)}, ${Object.keys(x.langues).length} langue${Object.keys(x.langues).length > 1 ? 's' : ''}`)))), e('button', { type: 'button', class: 'plus', onclick: () => { filmPour = null; $('f-video').click(); } }, '+ Ajouter une vidéo')),
     e('div', { class: 'poste' }, e('div', {},
-      e('h1', { class: 'evite' }, 'Atelier, ' + (projet.nom || 'nouveau lieu')), e('section', {}, e('h2', {}, 'Le film'), e('div', { class: 'ligne', style: 'margin-bottom:12px' }, e('label', { class: 'etire' }, e('span', { class: 'evite' }, 'Titre de la vidéo'), e('input', { value: v.titre, maxlength: 90, oninput: (x) => { v.titre = x.target.value; sauver(); }, onchange: () => setTimeout(dessiner) })), e('button', { type: 'button', class: 'lien', onclick: () => dialogue('Retirer cette vidéo ?', e('p', {}, `« ${v.titre} » et ses sous-titres seront effacés du projet. Votre fichier vidéo n’est pas touché.`), [['Retirer la vidéo', () => { projet.videos = projet.videos.filter((x) => x !== v); for (const l of Object.keys(projet.langues)) if (!projet.videos.some((x) => x.langues[l])) delete projet.langues[l]; actif = null; sauver(); dessiner(); }], ['Garder', null, true]]) }, 'Retirer')), film, vueDiagnostic(v),
+      e('h1', { class: 'evite' }, 'Atelier, ' + (projet.nom || 'nouveau lieu')), e('section', {}, e('h2', {}, 'Le film'), e('div', { class: 'ligne', style: 'margin-bottom:12px' }, e('label', { class: 'etire' }, e('span', { class: 'evite' }, 'Titre de la vidéo'), e('input', { value: v.titre, maxlength: 90, oninput: (x) => { v.titre = x.target.value; sauver(); }, onchange: () => { document.querySelector('.ecrans [aria-current=true] span:last-child').firstChild.nodeValue = v.titre; majLecteur(); } })), e('button', { type: 'button', class: 'lien', onclick: () => dialogue('Retirer cette vidéo ?', e('p', {}, `« ${v.titre} » et ses sous-titres seront effacés du projet. Votre fichier vidéo n’est pas touché.`), [['Retirer la vidéo', () => { projet.videos = projet.videos.filter((x) => x !== v); for (const l of Object.keys(projet.langues)) if (!projet.videos.some((x) => x.langues[l])) delete projet.langues[l]; actif = null; sauver(); dessiner(); }], ['Garder', null, true]]) }, 'Retirer')), film, vueDiagnostic(v),
         e('div', { class: 'diag' }, e('strong', {}, 'Image repère'), e('p', {}, 'Si le micro est refusé ou la vidéo muette, le visiteur touche cette image quand elle apparaît. Choisissez un changement de plan net.'), e('div', { class: 'ligne', style: 'margin-top:10px' }, img, temps, quand)), vueApres(v)),
       vueSousTitres(v), vueMise()),
       e('aside', { class: 'cote' }, e('p', {}, 'Le téléphone d’un visiteur. Choisissez une langue : il écoute vraiment votre film.'), e('div', { class: 'telephone' }, e('div', { id: 'tel' })))));
@@ -359,7 +361,7 @@ let filmPour = null;
 $('f-video').onchange = (x) => { const l = [...x.target.files], p = filmPour; x.target.value = ''; filmPour = null; if (!l.length) return; if (p) importer(l[0], p); else fichiers(l); };
 $('f-srt').onchange = (x) => { const f = x.target.files[0]; x.target.value = ''; if (f) importerSrt(f, srtPour); srtPour = null; };
 $('f-projet').onchange = (x) => { const f = x.target.files[0]; x.target.value = ''; if (f) ouvrirProjet(f); };
-$('nom').oninput = (x) => { projet.nom = x.target.value; sauver(); }; $('nom').onchange = () => { if (projet.videos.length) dessiner(); };
+$('nom').oninput = (x) => { projet.nom = x.target.value; sauver(); }; $('nom').onchange = () => { if (!projet.videos.length) return; majLecteur(); const a = $('adresse'); if (a && !projet.adresse) a.value = adresseProposee(); };
 $('enregistrer').onclick = () => { telecharger(new Blob([JSON.stringify(projet)], { type: 'application/json' }), `${accroche(projet.nom) || 'projet'}.ecoutille`); $('menu').open = false; };
 $('ouvrir').onclick = () => { $('f-projet').click(); $('menu').open = false; }; $('exemple').onclick = () => { $('menu').open = false; exemple(); };
 $('vider').onclick = () => { $('menu').open = false; dialogue('Tout effacer ?', e('p', {}, 'Le projet disparaîtra de cet ordinateur. Cette action est définitive, sauf si vous l’avez enregistré dans un fichier.'), [['Tout effacer', () => { projet = neuf(); actif = langue = null; films.clear(); sauver(); dessiner(); }], ['Garder mon projet', null, true]]); };
