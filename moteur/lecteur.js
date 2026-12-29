@@ -260,7 +260,7 @@ export class Lecteur {
     speechSynthesis.speak(u);
   }
   async #veille() {
-    if (this.embarque) return;
+    if (this.embarque || (this.verrou && !this.verrou.released)) return;
     try { this.verrou = await navigator.wakeLock?.request('screen'); } catch { /* facultatif */ }
   }
   #arret() {

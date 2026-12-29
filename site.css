@@ -102,3 +102,9 @@ details { border-bottom: 1px solid rgba(43, 24, 70, .25); } summary { cursor: po
 input:not([type=range], [type=checkbox], [type=radio], [type=color], [type=file]), select, textarea { background: #fff; border: 2px solid #6d5f80; border-radius: 6px; padding: 10px 12px; min-height: 48px; width: 100%; }
 [aria-invalid="true"] { border-color: var(--corail-fonce) !important; } .faute { color: #8f2611; font-weight: 640; }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; animation: none !important; } }
+/* Petit écran : un critère par bloc, Écoutille d'abord, rien à faire défiler de côté. */
+@media (max-width: 760px) {
+  .compare, .compare tbody { display: block; min-width: 0; } .compare thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .compare tbody tr { display: grid; gap: 0; margin-bottom: 26px; } .compare tbody th { width: auto; border: 0; padding: 0 0 8px; font-size: 1.15rem; }
+  .compare tbody td { display: grid; grid-template-columns: 8.6em minmax(0, 1fr); gap: 14px; padding: 9px 12px; } .compare tbody td::before { content: attr(data-nom); font-weight: 620; } .compare td.nous { order: -1; } .compare tbody th { order: -2; }
+}
