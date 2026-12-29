@@ -38,7 +38,7 @@ export class Lecteur {
     this.taille = +(lire('ecoutille-taille') || 1);
     this.tour = 0;
     racine.classList.add('lecteur');
-    this.vis = () => { if (!document.hidden && this.cal && !this.embarque) { this.#veille(); this.#controler(); } };
+    this.vis = () => { if (document.hidden || !this.cal) return; this.#reveil(); if (!this.embarque) { this.#veille(); this.#controler(); } };
     document.addEventListener('visibilitychange', this.vis);
     this.accueil();
   }
@@ -145,6 +145,12 @@ export class Lecteur {
 
   #caler({ video, position, recu = performance.now() }) {
     this.cal = { video, zero: recu - position * 1000, controle: performance.now() };
+    this.horloges = [Date.now(), performance.now()];
+  }
+  /** L'horloge fine du navigateur s'arrête quand le téléphone dort ; celle du système, non. On rattrape la différence. */
+  #reveil() {
+    const [d, p] = this.horloges, perdu = (Date.now() - d) - (performance.now() - p);
+    if (perdu > 250 && perdu < 6 * 3600e3) { this.cal.zero -= perdu; this.horloges = [Date.now(), performance.now()]; }
   }
   /** Position actuelle dans la vidéo, en secondes. Au-delà de la durée : le noir entre deux passages. */
   get position() {
