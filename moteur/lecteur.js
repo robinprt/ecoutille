@@ -48,7 +48,7 @@ export class Lecteur {
     const forme = (p) => JSON.stringify([p.lieu.nom, Object.keys(p.langues), p.videos.map((v) => [v.id, v.pics.length, v.duree, v.repere?.t, Object.keys(v.langues)])]);
     if (forme(paquet) !== forme(this.paquet)) return false;
     this.paquet = paquet;
-    for (const v of this.index.videos) { const n = paquet.videos.find((x) => x.id === v.id); v.langues = n.langues; v.titre = n.titre; }
+    for (const v of this.index.videos) { const n = paquet.videos.find((x) => x.id === v.id); v.langues = n.langues; v.titre = n.titre; v.titres = n.titres; v.apres = n.apres; }
     this.versionTextes = (this.versionTextes || 0) + 1;
     return true;
   }
@@ -126,14 +126,14 @@ export class Lecteur {
       if (!premier) niveau?.(e.niveau);
       if (r && !premier) { premier = r; fin = e.secondes + CONFIRMATION_S; trouve({ ...r, recu }); }
       else if (r && this.cal && (r.video !== this.cal.video || Math.abs(this.#ecart(r, recu)) > 0.25)) this.#caler({ ...r, recu });
-      if (e.secondes > fin) this.#finEcoute(jeton);
+      if (e.secondes > fin) { if (!premier) this.seul = null; this.#finEcoute(jeton); } // film choisi introuvable : le prochain contrôle les écoute tous
       else if (!premier && e.secondes > 20) e = new Ecoute(this.index, this.source.freq, this.seul); // repart à neuf si le film a changé
     });
     if (jeton.fini) couper(); else jeton.couper = couper;
   }
   #ecart({ position }, recu) {
-    const d = this.cal.video.duree, p = (recu - this.cal.zero) / 1000 - position;
-    return ((((p + d / 2) % d) + d) % d) - d / 2;
+    const v = this.cal.video, e = (recu - this.cal.zero) / 1000 - position, T = tour(v);
+    return v.apres?.film && v.apres.film !== v.id ? e : ((((e + T / 2) % T) + T) % T) - T / 2;
   }
   #finEcoute(jeton = this.enEcoute) {
     if (!jeton) return;
@@ -144,11 +144,16 @@ export class Lecteur {
   #caler({ video, position, recu = performance.now() }) {
     this.cal = { video, zero: recu - position * 1000, controle: performance.now() };
   }
-  /** Position actuelle dans la vidéo, en secondes. */
+  /** Position actuelle dans la vidéo, en secondes. Au-delà de la durée : le noir entre deux passages. */
   get position() {
     if (!this.cal) return null;
-    const d = this.cal.video.duree, p = (performance.now() - this.cal.zero) / 1000;
-    return ((p % d) + d) % d;
+    const c = this.cal; let p = (performance.now() - c.zero) / 1000;
+    while (p >= tour(c.video)) { // fin d'un passage : le lieu a pu dire quel film vient ensuite, et après quelle pause
+      p -= tour(c.video); c.zero += tour(c.video) * 1000; c.passages = (c.passages || 0) + 1; c.declare = !!c.video.apres;
+      const suite = c.video.apres?.film && this.index.videos.find((v) => v.id === c.video.apres.film);
+      if (suite && suite !== c.video) { c.video = suite; this.seul = null; }
+    }
+    return Math.max(0, p);
   }
 
   /* ---------- 2 bis. Calage par l'image, sans micro ---------- */
@@ -201,15 +206,17 @@ export class Lecteur {
         bouton(t.moins, null, () => this.#tailler(-0.15), 'A−'), bouton(t.plus, null, () => this.#tailler(0.15), 'A+'), voix,
         recaler, bouton(t.langue, 'langue', () => this.#changerLangue())));
     this.#tailler(0);
-    let etat = null, avantP = 0;
+    let etat = null, passages = this.cal.passages;
     const tour = this.tour;
     const trame = () => {
       if (tour !== this.tour || this.racine.dataset.vue !== 'texte' || !this.cal) return;
       const p = this.position, v = this.cal.video, reps = v.langues[this.langue] || Object.values(v.langues)[0] || [];
-      fil.style.transform = `scaleX(${p / v.duree})`;
+      fil.style.transform = `scaleX(${Math.min(1, p / v.duree)})`;
       // Le film vient de finir : sans contrôle discret possible, on propose de se recaler.
-      if (p < avantP - v.duree / 2) (this.sansMicro ? Promise.resolve(false) : this.source.discret()).then((oui) => { if (oui) this.#controler(); else recaler.classList.add('attire'); });
-      avantP = p;
+      if (passages !== this.cal.passages) {
+        passages = this.cal.passages; const { declare } = this.cal;
+        (this.sansMicro ? Promise.resolve(false) : this.source.discret()).then((oui) => { if (oui) this.#controler(); else if (!declare) recaler.classList.add('attire'); });
+      }
       let i = -1;
       for (let k = 0; k < reps.length && reps[k][0] <= p + 0.05; k++) i = k;
       const actif = i >= 0 && p < reps[i][1] + 0.35;
@@ -271,4 +278,6 @@ export class Lecteur {
   }
   detruire() { this.#arret(); this.source.fermer(); this.verrou?.release?.(); document.removeEventListener('visibilitychange', this.vis); this.racine.replaceChildren(); }
 }
+/** Durée d'un tour complet : le film, puis la pause déclarée par le lieu. */
+function tour(v) { return v.duree + (v.apres?.pause || 0); }
 function lire(k) { try { return localStorage.getItem(k); } catch { return null; } }

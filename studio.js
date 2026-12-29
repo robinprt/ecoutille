@@ -225,9 +225,18 @@ async function transcrire(v) {
 /* ---------- Téléphone simulé ---------- */
 function paquetCourant(final) {
   const vids = projet.videos.filter((v) => Object.values(v.langues).some((r) => r.some((x) => x[2].trim())));
-  const propre = vids.map(({ id, titre, titres, duree, pics, repere, langues }) => ({ id, titre, titres: Object.fromEntries(Object.entries(titres || {}).filter(([l, t]) => langues[l] && t.trim())), duree, pics, repere, langues: Object.fromEntries(Object.entries(langues).map(([l, r]) => [l, r.filter((x) => x[2].trim())]).filter(([, r]) => r.length)) }));
+  const propre = vids.map(({ id, titre, titres, duree, pics, repere, apres, langues }) => ({ id, titre, titres: Object.fromEntries(Object.entries(titres || {}).filter(([l, t]) => langues[l] && t.trim())), duree, pics, repere, apres: apres && (!apres.film || vids.some((x) => x.id === apres.film)) ? apres : null, langues: Object.fromEntries(Object.entries(langues).map(([l, r]) => [l, r.filter((x) => x[2].trim())]).filter(([, r]) => r.length)) }));
   const ls = Object.fromEntries(Object.entries(projet.langues).filter(([l]) => propre.some((v) => v.langues[l])));
   return { format: 'ecoutille/1', lieu: { nom: projet.nom || 'Votre lieu' }, langues: ls, videos: propre, ...(final || {}) };
+}
+/** Ce qui suit le film à l'écran : le téléphone enchaîne alors sans se recaler. */
+function vueApres(v) {
+  const pause = e('input', { type: 'number', min: 0, max: 3600, step: 0.1, value: v.apres?.pause ?? 0, id: 'pause', style: 'width:96px', oninput: () => { if (v.apres) { v.apres.pause = Math.min(3600, Math.max(0, +pause.value || 0)); sauver(); majLecteur(); } } });
+  const bloc = e('label', { class: 'ligne', hidden: !v.apres }, 'Noir entre les deux, en secondes', pause);
+  const choix = e('select', { id: 'apres', 'aria-label': 'Ce qui suit le film', style: 'max-width:430px', onchange: () => { v.apres = choix.value === '?' ? null : { pause: +pause.value || 0, film: choix.value === v.id ? null : choix.value }; bloc.hidden = !v.apres; sauver(); majLecteur(); } },
+    e('option', { value: '?' }, 'Je ne sais pas, ou cela change'), e('option', { value: v.id }, 'Il recommence'), projet.videos.filter((x) => x !== v).map((x) => e('option', { value: x.id }, `« ${x.titre} » passe ensuite`)));
+  choix.value = !v.apres ? '?' : projet.videos.some((x) => x.id === v.apres.film) ? v.apres.film : v.id;
+  return e('div', { class: 'diag' }, e('strong', {}, 'Après ce film'), e('p', {}, 'Dites ce qui passe ensuite sur le même écran : les sous-titres continuent sans que le visiteur se recale.'), e('div', { class: 'ligne', style: 'margin-top:10px' }, choix, bloc));
 }
 function majLecteur() {
   const hote = $('tel'); if (!hote) return; const p = paquetCourant(), f = document.querySelector('.film video');
@@ -306,7 +315,7 @@ function dessiner() {
     e('nav', { class: 'ecrans', 'aria-label': 'Vidéos du lieu' }, projet.videos.map((x) => e('button', { type: 'button', 'aria-current': x === v, onclick: () => { actif = x.id; dessiner(); } }, x.repere ? e('img', { src: x.repere.image, alt: '' }) : e('span', { class: 'vide' }), e('span', {}, x.titre, e('small', {}, `${minutes(x.duree)}, ${Object.keys(x.langues).length} langue${Object.keys(x.langues).length > 1 ? 's' : ''}`)))), e('button', { type: 'button', class: 'plus', onclick: () => { filmPour = null; $('f-video').click(); } }, '+ Ajouter une vidéo')),
     e('div', { class: 'poste' }, e('div', {},
       e('h1', { class: 'evite' }, 'Atelier, ' + (projet.nom || 'nouveau lieu')), e('section', {}, e('h2', {}, 'Le film'), e('div', { class: 'ligne', style: 'margin-bottom:12px' }, e('label', { class: 'etire' }, e('span', { class: 'evite' }, 'Titre de la vidéo'), e('input', { value: v.titre, maxlength: 90, oninput: (x) => { v.titre = x.target.value; sauver(); }, onchange: dessiner })), e('button', { type: 'button', class: 'lien', onclick: () => dialogue('Retirer cette vidéo ?', e('p', {}, `« ${v.titre} » et ses sous-titres seront effacés du projet. Votre fichier vidéo n’est pas touché.`), [['Retirer la vidéo', () => { projet.videos = projet.videos.filter((x) => x !== v); for (const l of Object.keys(projet.langues)) if (!projet.videos.some((x) => x.langues[l])) delete projet.langues[l]; actif = null; sauver(); dessiner(); }], ['Garder', null, true]]) }, 'Retirer')), film, vueDiagnostic(v),
-        e('div', { class: 'diag' }, e('strong', {}, 'Image repère'), e('p', {}, 'Si le micro est refusé ou la vidéo muette, le visiteur touche cette image quand elle apparaît. Choisissez un changement de plan net.'), e('div', { class: 'ligne', style: 'margin-top:10px' }, img, temps, quand))),
+        e('div', { class: 'diag' }, e('strong', {}, 'Image repère'), e('p', {}, 'Si le micro est refusé ou la vidéo muette, le visiteur touche cette image quand elle apparaît. Choisissez un changement de plan net.'), e('div', { class: 'ligne', style: 'margin-top:10px' }, img, temps, quand)), vueApres(v)),
       vueSousTitres(v), vueMise()),
       e('aside', { class: 'cote' }, e('p', {}, 'Le téléphone d’un visiteur. Choisissez une langue : il écoute vraiment votre film.'), e('div', { class: 'telephone' }, e('div', { id: 'tel' })))));
   majLecteur();
@@ -325,7 +334,7 @@ async function exemple() {
   if (projet.videos.length) dialogue('Remplacer le projet en cours ?', e('p', {}, 'L’exemple prendra la place de votre projet. Enregistrez-le d’abord dans un fichier si vous voulez le garder.'), [['Remplacer', faire], ['Annuler', null, true]]); else await faire();
 }
 let filmPour = null;
-$('f-video').onchange = (x) => { const f = x.target.files[0]; x.target.value = ''; if (f) { const p = filmPour; filmPour = null; importer(f, p); } };
+$('f-video').onchange = (x) => { const l = [...x.target.files], p = filmPour; x.target.value = ''; filmPour = null; if (!l.length) return; if (p) importer(l[0], p); else fichiers(l); };
 $('f-srt').onchange = (x) => { const f = x.target.files[0]; x.target.value = ''; if (f) importerSrt(f, srtPour); srtPour = null; };
 $('f-projet').onchange = (x) => { const f = x.target.files[0]; x.target.value = ''; if (f) ouvrirProjet(f); };
 $('nom').oninput = (x) => { projet.nom = x.target.value; sauver(); }; $('nom').onchange = () => { if (projet.videos.length) dessiner(); };
