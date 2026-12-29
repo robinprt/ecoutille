@@ -57,7 +57,9 @@ export class Lecteur {
     this.racine.dataset.vue = nom;
     const t = textes(this.langue);
     this.racine.lang = this.langue || 'en'; this.racine.dir = sens(this.langue);
-    this.racine.replaceChildren(...enfants);
+    const suivi = this.racine.contains(document.activeElement);
+    this.racine.replaceChildren(...enfants.filter(Boolean));
+    if (suivi) { const h = this.racine.querySelector('h1') || this.racine.querySelector('button'); if (h?.tagName === 'H1') h.tabIndex = -1; h?.focus({ preventScroll: true }); } // clavier et lecteurs d'écran : on reprend en tête de la nouvelle vue
     return t;
   }
 

@@ -319,7 +319,13 @@ function depot(petit) {
     e('div', { class: 'ligne', style: 'justify-content:center' }, e('button', { type: 'button', class: 'bouton', onclick: () => $('f-video').click() }, 'Choisir une vidéo'), e('button', { type: 'button', class: 'bouton clair', onclick: exemple }, 'Charger l’exemple')));
   return d;
 }
+/** Redessine sans perdre le focus : on retrouve le même contrôle, reconnu à son nom et à son rang. */
 function dessiner() {
+  const m = $('atelier'), a = m.contains(document.activeElement) && document.activeElement, nom = (x) => [x.tagName, x.id, x.type, x.getAttribute('aria-label') || (x.tagName === 'INPUT' ? '' : x.textContent)].join('|');
+  const pareils = (n) => [...m.querySelectorAll(a.tagName)].filter((x) => nom(x) === n), n = a && nom(a), rang = a && pareils(n).indexOf(a);
+  redessiner(); if (a) { const l = pareils(n), c = l[rang] || l[0] || m.querySelector('h1'); if (c?.tagName === 'H1') c.tabIndex = -1; c?.focus({ preventScroll: true }); }
+}
+function redessiner() {
   lecteur?.detruire(); lecteur = null; $('nom').value = projet.nom; const m = $('atelier');
   if (!projet.videos.length) { m.replaceChildren(depot()); return; }
   if (!video()) actif = projet.videos[0].id; const v = video(), f = films.get(v.id);
@@ -330,7 +336,7 @@ function dessiner() {
   m.replaceChildren(
     e('nav', { class: 'ecrans', 'aria-label': 'Vidéos du lieu' }, projet.videos.map((x) => e('button', { type: 'button', 'aria-current': x === v, onclick: () => { actif = x.id; dessiner(); } }, x.repere ? e('img', { src: x.repere.image, alt: '' }) : e('span', { class: 'vide' }), e('span', {}, x.titre, e('small', {}, `${minutes(x.duree)}, ${Object.keys(x.langues).length} langue${Object.keys(x.langues).length > 1 ? 's' : ''}`)))), e('button', { type: 'button', class: 'plus', onclick: () => { filmPour = null; $('f-video').click(); } }, '+ Ajouter une vidéo')),
     e('div', { class: 'poste' }, e('div', {},
-      e('h1', { class: 'evite' }, 'Atelier, ' + (projet.nom || 'nouveau lieu')), e('section', {}, e('h2', {}, 'Le film'), e('div', { class: 'ligne', style: 'margin-bottom:12px' }, e('label', { class: 'etire' }, e('span', { class: 'evite' }, 'Titre de la vidéo'), e('input', { value: v.titre, maxlength: 90, oninput: (x) => { v.titre = x.target.value; sauver(); }, onchange: dessiner })), e('button', { type: 'button', class: 'lien', onclick: () => dialogue('Retirer cette vidéo ?', e('p', {}, `« ${v.titre} » et ses sous-titres seront effacés du projet. Votre fichier vidéo n’est pas touché.`), [['Retirer la vidéo', () => { projet.videos = projet.videos.filter((x) => x !== v); for (const l of Object.keys(projet.langues)) if (!projet.videos.some((x) => x.langues[l])) delete projet.langues[l]; actif = null; sauver(); dessiner(); }], ['Garder', null, true]]) }, 'Retirer')), film, vueDiagnostic(v),
+      e('h1', { class: 'evite' }, 'Atelier, ' + (projet.nom || 'nouveau lieu')), e('section', {}, e('h2', {}, 'Le film'), e('div', { class: 'ligne', style: 'margin-bottom:12px' }, e('label', { class: 'etire' }, e('span', { class: 'evite' }, 'Titre de la vidéo'), e('input', { value: v.titre, maxlength: 90, oninput: (x) => { v.titre = x.target.value; sauver(); }, onchange: () => setTimeout(dessiner) })), e('button', { type: 'button', class: 'lien', onclick: () => dialogue('Retirer cette vidéo ?', e('p', {}, `« ${v.titre} » et ses sous-titres seront effacés du projet. Votre fichier vidéo n’est pas touché.`), [['Retirer la vidéo', () => { projet.videos = projet.videos.filter((x) => x !== v); for (const l of Object.keys(projet.langues)) if (!projet.videos.some((x) => x.langues[l])) delete projet.langues[l]; actif = null; sauver(); dessiner(); }], ['Garder', null, true]]) }, 'Retirer')), film, vueDiagnostic(v),
         e('div', { class: 'diag' }, e('strong', {}, 'Image repère'), e('p', {}, 'Si le micro est refusé ou la vidéo muette, le visiteur touche cette image quand elle apparaît. Choisissez un changement de plan net.'), e('div', { class: 'ligne', style: 'margin-top:10px' }, img, temps, quand)), vueApres(v)),
       vueSousTitres(v), vueMise()),
       e('aside', { class: 'cote' }, e('p', {}, 'Le téléphone d’un visiteur. Choisissez une langue : il écoute vraiment votre film.'), e('div', { class: 'telephone' }, e('div', { id: 'tel' })))));

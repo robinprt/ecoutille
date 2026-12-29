@@ -48,3 +48,4 @@
 .l-outils button.attire { background: var(--lj); color: var(--lf); font-size: .82rem; gap: 2px; align-content: center; } .l-outils button.attire span { display: block; }
 .l-titre { display: flex; justify-content: space-between; align-items: baseline; gap: 14px; } .lecteur .l-titre h1 { font: inherit; } .lecteur .l-titre button { font-size: .88rem; color: var(--ld); text-decoration: underline; text-underline-offset: 3px; flex: none; min-height: 32px; }
 .l-images.dense { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.lecteur h1:focus { outline: none; }
