@@ -1,8 +1,12 @@
 // D'où vient le son : le micro du visiteur, ou un film de la page (démonstration).
 const CAPTEUR = new URL('./capteur.js', import.meta.url);
 
+// Chargé d'avance : le réseau peut tomber entre l'ouverture de la page et le choix de la langue.
+const avance = fetch(CAPTEUR).then((r) => (r.ok ? r.blob() : Promise.reject())).then((b) => URL.createObjectURL(new Blob([b], { type: 'text/javascript' }))).catch(() => null);
+
 async function brancher(ctx, noeud, recevoir) {
-  await ctx.audioWorklet.addModule(CAPTEUR);
+  const local = await avance;
+  await (local ? ctx.audioWorklet.addModule(local).catch(() => ctx.audioWorklet.addModule(CAPTEUR)) : ctx.audioWorklet.addModule(CAPTEUR));
   const capteur = new AudioWorkletNode(ctx, 'capteur', { numberOfOutputs: 1, channelCount: 1, channelCountMode: 'explicit' });
   capteur.port.onmessage = (e) => recevoir(e.data);
   const muet = ctx.createGain(); muet.gain.value = 0;
