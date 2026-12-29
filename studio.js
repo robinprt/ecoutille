@@ -284,14 +284,26 @@ function vueMise() {
   s.append(e('p', {}, `${n} vidéo${n > 1 ? 's' : ''}, ${nbl} langue${nbl > 1 ? 's' : ''}. Un seul code servira pour tous vos écrans.`),
     e('label', { class: 'champ' }, e('span', {}, 'Code de licence'), lic, e('small', {}, 'Sans licence, vous publiez un essai : une vidéo, 14 jours, pour vérifier dans votre salle. ', e('a', { href: 'commander.html' }, 'Commander une licence'))),
     e('label', { class: 'champ' }, e('span', {}, serveur ? 'Adresse courte' : 'Adresse où vous déposerez le dossier'), adr, e('small', {}, serveur ? `Vos visiteurs ouvriront ${new URL('l/', location.href).href}…` : CONFIG.contact ? `Gardez cette adresse et envoyez le dossier à ${CONFIG.contact} : nous le mettons en ligne. Ou indiquez une adresse de votre propre site, où votre webmestre le déposera.` : 'Le dossier exporté contient tout : votre webmestre le dépose tel quel sur votre site, en https.')),
-    faute, e('div', { class: 'ligne', style: 'margin-top:18px' }, e('button', { type: 'button', class: 'bouton', id: 'publier', onclick: async (x) => { faute.textContent = ''; x.target.disabled = true; try { await publier(lic.value, adr.value.trim(), zone); } catch (y) { faute.textContent = y.message; } x.target.disabled = false; } }, serveur ? 'Publier' : 'Exporter le dossier')), zone);
+    faute, e('div', { class: 'ligne', style: 'margin-top:18px' }, e('button', { type: 'button', class: 'bouton', id: 'publier', onclick: async (x) => { faute.textContent = ''; x.target.disabled = true; try { await publier(lic.value, adr.value.trim(), zone); } catch (y) { faute.textContent = y.message; } x.target.disabled = false; } }, serveur ? 'Publier' : 'Exporter le dossier'), e('button', { type: 'button', class: 'bouton clair', id: 'essai-tel', onclick: essaiTelephone }, 'Essayer avec mon téléphone')), zone);
   if (projet.publie) resultat(zone, projet.publie);
   return s;
+}
+/** L'essai gratuit : un film, celui affiché, pendant quatorze jours. */
+function paquetEssai() {
+  const p = paquetCourant({ fin: new Date(Date.now() + 14 * 864e5).toISOString().slice(0, 10), essai: true }), v = p.videos.find((x) => x.id === actif) || p.videos[0];
+  p.videos = [v]; if (v.apres?.film) v.apres = null; p.langues = Object.fromEntries(Object.entries(p.langues).filter(([l]) => v.langues[l])); return p;
+}
+async function essaiTelephone() {
+  const p = paquetEssai(), { codeQR } = await import('./moteur/qr.js'), qr = e('div', { class: 'code-essai' }), nom = `ecoutille-essai-${accroche(projet.nom) || 'film'}.json`;
+  qr.innerHTML = codeQR(new URL('lire.html?essai', location.href).href, { couleur: '#2b1846' });
+  dialogue('Essayer avec votre téléphone', [e('p', {}, `Un film, « ${p.videos[0].titre} », pendant 14 jours. Aucun site à préparer, rien n’est mis en ligne.`),
+    e('ol', {}, e('li', {}, 'Enregistrez le fichier, puis envoyez-le à votre téléphone : AirDrop, câble, ou courriel à vous-même.'), e('li', {}, 'Scannez ce code avec le téléphone.'), e('li', {}, 'Choisissez le fichier, puis votre langue. Lancez le film dans la salle.')), qr],
+    [['Enregistrer le fichier', () => { telecharger(new Blob([JSON.stringify(p)], { type: 'application/json' }), nom); return false; }], ['Fermer', null, true]]);
 }
 async function publier(code, adresse, zone) {
   projet.licence = code.trim(); projet.adresse = adresse; let p, lic = null;
   if (projet.licence) { lic = await lireLicence(projet.licence, CLE_PUBLIQUE); p = paquetCourant({ fin: lic.fin }); if (p.videos.length > lic.videos) throw new Error(`Votre licence couvre ${lic.videos} vidéos, ce lieu en compte ${p.videos.length}. Retirez-en, ou passez à l’offre Lieu.`); }
-  else { const d = new Date(Date.now() + 14 * 864e5); p = paquetCourant({ fin: d.toISOString().slice(0, 10), essai: true }); const v = p.videos.find((x) => x.id === actif) || p.videos[0]; p.videos = [v]; if (v.apres?.film) v.apres = null; p.langues = Object.fromEntries(Object.entries(p.langues).filter(([l]) => v.langues[l])); }
+  else p = paquetEssai();
   if (!projet.nom) throw new Error('Donnez un nom à votre lieu, en haut de la page : vos visiteurs le verront.');
   if (serveur) {
     if (!/^[a-z0-9][a-z0-9-]{2,39}$/.test(adresse)) throw new Error('L’adresse courte accepte 3 à 40 lettres sans accent, chiffres et tirets.');
