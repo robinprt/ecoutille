@@ -2,7 +2,7 @@ import { CONFIG } from './config.js';
 import { Lecteur } from './moteur/lecteur.js';
 import { Haut_parleur } from './moteur/sources.js';
 import { Reechantillonneur, FREQ } from './moteur/empreinte.js';
-import { lireSousTitres, ecrireSrt, decoderTexte, minutes } from './moteur/sous-titres.js';
+import { lireSousTitres, ecrireSrt, decoderTexte, ramenerAuDebut, minutes } from './moteur/sous-titres.js';
 import { pisteSon } from './moteur/piste-son.js';
 import { lireLicence } from './moteur/licence.js';
 import { CLE_PUBLIQUE } from './cle-publique.js';
@@ -87,12 +87,12 @@ async function importer(fichier, remplace) {
     const url = URL.createObjectURL(fichier);
     if (remplace) {
       const v = projet.videos.find((x) => x.id === remplace);
-      if (Math.abs(v.duree - duree) > 0.5) { films.set(v.id, { url, son }); Object.assign(v, { duree, pics, diag: null }); setTimeout(() => erreur('La durée a changé', `Ce film dure ${minutes(duree)}. L’empreinte a été refaite ; vérifiez le calage de vos sous-titres.`), 50); }
-      else films.set(v.id, { url, son });
+      if (Math.abs(v.duree - duree) > 0.5) { films.set(v.id, { url, son, nom: fichier.name }); Object.assign(v, { duree, pics, diag: null }); setTimeout(() => erreur('La durée a changé', `Ce film dure ${minutes(duree)}. L’empreinte a été refaite ; vérifiez le calage de vos sous-titres.`), 50); }
+      else films.set(v.id, { url, son, nom: fichier.name });
       actif = v.id; sauver(); return dessiner();
     }
     const v = { id: ident(), titre: fichier.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' '), duree: +duree.toFixed(3), pics, langues: {}, repere: null, diag: null, muette: nombre < duree * 1.5 };
-    films.set(v.id, { url, son }); projet.videos.push(v); actif = v.id;
+    films.set(v.id, { url, son, nom: fichier.name }); projet.videos.push(v); actif = v.id;
     try { const t = +(duree * 0.4).toFixed(2); v.repere = { t, image: await vignette(url, t) }; } catch { /* fichier audio seul */ }
     sauver(); dessiner(); if (!v.muette) diagnostiquer(v); suivreSrt(v);
   } catch (x) { dessiner(); erreur('Import impossible', x.message); }
@@ -136,11 +136,12 @@ function deviner(texte) {
 }
 async function importerSrt(f, l, v = video()) {
   try {
-    const reps = lireSousTitres(decoderTexte(await f.arrayBuffer()));
+    const { h, rep: reps } = ramenerAuDebut(lireSousTitres(decoderTexte(await f.arrayBuffer())), v.duree);
     const nom = f.name.match(/[._-]([a-z]{2})(?:[._-]sme)?\.(srt|vtt)$/i)?.[1]?.toLowerCase();
     l ||= LANGUES[nom] ? nom : deviner(reps.map((r) => r[2]).join(' '));
     projet.langues[l] ||= LANGUES[l]; v.langues[l] = reps; langue = l; sauver(); dessiner();
     const der = reps.at(-1)[1]; if (der > v.duree + 2) erreur('Sous-titres plus longs que le film', `Le dernier sous-titre se termine à ${minutes(der)}, le film dure ${minutes(v.duree)}. Vérifiez que le fichier correspond bien à cette version.`);
+    else if (h) erreur('Horaires ramenés au début du film', `Le fichier commençait à ${h / 3600} h, comme une copie de diffusion. Les lignes ont été recalées sur le début du film : vérifiez la première.`);
   } catch (x) { erreur('Sous-titres illisibles', x.message); }
 }
 function choisirLangue(suite, exclues = []) {
@@ -239,6 +240,11 @@ function paquetCourant(final) {
   const ls = Object.fromEntries(Object.entries(projet.langues).filter(([l]) => propre.some((v) => v.langues[l])));
   return { format: 'ecoutille/1', lieu: { nom: projet.nom || 'Votre lieu' }, langues: ls, videos: propre, ...(final || {}) };
 }
+/** Master ProRes, DNxHD… : le navigateur lit le son mais pas l'image. */
+function sansImage({ target: v }) {
+  if (v.videoWidth || !v.isConnected || /\.(mp3|wav|m4a|aac|flac|ogg|aiff?)$/i.test(films.get(video()?.id)?.nom || '')) return;
+  v.after(e('p', { class: 'note' }, 'Le son est lu, l’image ne peut pas s’afficher dans ce navigateur (ProRes, par exemple). Les téléphones se caleront normalement. Pour choisir l’image repère, ajoutez plutôt une copie en MP4 H.264.'));
+}
 /** Ce qui suit le film à l'écran : le téléphone enchaîne alors sans se recaler. */
 function vueApres(v) {
   const pause = e('input', { type: 'number', min: 0, max: 3600, step: 0.1, value: v.apres?.pause ?? 0, id: 'pause', style: 'width:96px', oninput: () => { if (v.apres) { v.apres.pause = Math.min(3600, Math.max(0, +pause.value || 0)); sauver(); majLecteur(); } } });
@@ -317,7 +323,7 @@ function dessiner() {
   lecteur?.detruire(); lecteur = null; $('nom').value = projet.nom; const m = $('atelier');
   if (!projet.videos.length) { m.replaceChildren(depot()); return; }
   if (!video()) actif = projet.videos[0].id; const v = video(), f = films.get(v.id);
-  const film = e('div', { class: 'film' }, f ? e('video', { src: f.url, controls: true, playsinline: true, ontimeupdate: suivre }) : e('div', { class: 'absent' }, e('p', {}, 'Le film n’est pas conservé par l’atelier. Rouvrez-le pour l’aperçu et l’essai du téléphone.'), e('button', { type: 'button', class: 'bouton', onclick: () => { filmPour = v.id; $('f-video').click(); } }, 'Rouvrir le film')));
+  const film = e('div', { class: 'film' }, f ? e('video', { src: f.url, controls: true, playsinline: true, ontimeupdate: suivre, onloadedmetadata: sansImage, onerror: sansImage }) : e('div', { class: 'absent' }, e('p', {}, 'Le film n’est pas conservé par l’atelier. Rouvrez-le pour l’aperçu et l’essai du téléphone.'), e('button', { type: 'button', class: 'bouton', onclick: () => { filmPour = v.id; $('f-video').click(); } }, 'Rouvrir le film')));
   const temps = e('input', { type: 'range', min: 1, max: Math.max(2, v.duree - 1), step: 0.1, value: v.repere?.t ?? 1, id: 'repere', 'aria-label': 'Instant de l’image repère', disabled: !f });
   const img = e('img', { src: v.repere?.image || '', alt: 'Image repère', style: 'width:150px;border-radius:5px', hidden: !v.repere }), quand = e('span', {}, v.repere ? `à ${minutes(v.repere.t)}` : '');
   temps.oninput = () => (quand.textContent = `à ${minutes(+temps.value)}`); temps.onchange = async () => { try { v.repere = { t: +temps.value, image: await vignette(films.get(v.id).url, +temps.value) }; img.src = v.repere.image; img.hidden = false; sauver(); majLecteur(); } catch { quand.textContent = 'image indisponible'; } };

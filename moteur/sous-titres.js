@@ -30,8 +30,16 @@ export function lireSousTitres(brut) {
 }
 export const ecrireSrt = (rep) => rep.map(([a, b, t], i) => `${i + 1}\n${horodatage(a)} --> ${horodatage(b)}\n${t}\n`).join('\n');
 
-/** Décode un fichier texte en UTF-8, ou en Windows-1252 s'il n'est pas valide. */
+/** Les fichiers de diffusion partent souvent de 01:00:00 ou 10:00:00 : on retire ces heures rondes si le film est plus court. */
+export function ramenerAuDebut(rep, duree) {
+  const h = Math.floor((rep[0][0] + 2) / 3600) * 3600;
+  return h && rep[0][0] > duree && rep.at(-1)[1] - h <= duree + 2 ? { h, rep: rep.map(([a, b, t]) => [Math.max(0, +(a - h).toFixed(3)), +(b - h).toFixed(3), t]) } : { h: 0, rep };
+}
+
+/** Décode un fichier texte : UTF-16 s'il s'annonce ainsi, sinon UTF-8, sinon Windows-1252. */
 export function decoderTexte(octets) {
+  const [a, b] = new Uint8Array(octets, 0, Math.min(2, octets.byteLength));
+  if ((a === 0xff && b === 0xfe) || (a === 0xfe && b === 0xff)) return new TextDecoder(a === 0xff ? 'utf-16le' : 'utf-16be').decode(octets);
   try { return new TextDecoder('utf-8', { fatal: true }).decode(octets); }
   catch { return new TextDecoder('windows-1252').decode(octets); }
 }
