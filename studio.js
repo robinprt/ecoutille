@@ -371,15 +371,38 @@ function redessiner() {
 let vuI = -1;
 function suivre(x) { const t = x.target.currentTime, r = video()?.langues[langue] || [], i = r.findIndex((y) => t >= y[0] && t < y[1]); if (i === vuI) return; vuI = i; document.querySelectorAll('.rep.ici').forEach((l) => l.classList.remove('ici')); const l = document.querySelector(`.rep[data-i="${i}"]`); if (l) { l.classList.add('ici'); if (!x.target.paused && !l.parentElement.contains(document.activeElement)) l.parentElement.scrollTo({ top: l.offsetTop - l.parentElement.offsetTop - 90, behavior: 'smooth' }); } }
 
-/* ---------- Projet : fichier, exemple, remise à zéro ---------- */
-async function ouvrirProjet(f) { try { const p = JSON.parse(await f.text()); if (p.format !== 'ecoutille/1' || !Array.isArray(p.videos)) throw 0; projet = { ...neuf(), ...p }; actif = langue = null; sauver(); dessiner(); } catch { erreur('Fichier non reconnu', 'Choisissez un fichier .ecoutille enregistré depuis cet atelier.'); } }
+/* ---------- Projets : un ouvert, les autres rangés. Changer de projet n'efface jamais rien. ---------- */
+async function magasin(mode, f) { const t = (await base).transaction('p', mode), r = f(t.objectStore('p')); return new Promise((ok, non) => { t.oncomplete = () => ok(r?.result); t.onerror = t.onabort = () => non(t.error); }); }
+async function changerDeProjet(suivant, tiroir) {
+  clearTimeout(attente);
+  try {
+    const copie = structuredClone(projet), garde = copie.videos.length > 0;
+    await magasin('readwrite', (b) => { if (garde) b.put({ quand: Date.now(), projet: copie }, 'a:' + ident()); b.put(suivant, 'courant'); if (tiroir) b.delete(tiroir); });
+  } catch { if (projet.videos.length) { erreur('Projet non ouvert', 'Ce navigateur ne peut pas ranger le projet en cours. Enregistrez-le dans un fichier, effacez-le, puis recommencez.'); return false; } }
+  if (suivant.id !== projet.id) films.clear();
+  const avant = projet; projet = suivant; actif = langue = null;
+  try { dessiner(); } catch (x) { projet = avant; dessiner(); sauver(); throw x; }
+  sauver(); return true;
+}
+async function ouvrirProjet(f) {
+  try { const p = JSON.parse(await f.text()); if (p.format !== 'ecoutille/1' || !Array.isArray(p.videos) || !p.videos.every((v) => v?.id && v.duree > 0 && typeof v.pics === 'string' && v.langues && Object.values(v.langues).every(Array.isArray))) throw 0; if (p.lieu?.nom && !p.nom) p.nom = p.lieu.nom; await changerDeProjet({ ...neuf(), ...p }); }
+  catch { erreur('Fichier non reconnu', 'Choisissez un fichier .ecoutille enregistré depuis cet atelier.'); }
+}
+async function mesProjets() {
+  let l = []; try { const [cles, valeurs] = [await magasin('readonly', (b) => b.getAllKeys()), await magasin('readonly', (b) => b.getAll())]; l = cles.map((c, n) => ({ c, ...valeurs[n] })).filter((x) => x.c.startsWith('a:')).sort((a, b) => b.quand - a.quand); } catch { return erreur('Projets indisponibles', 'Ce navigateur ne donne pas accès à son stockage.'); }
+  const n = (p) => `${p.videos.length} vidéo${p.videos.length > 1 ? 's' : ''}, ${Object.keys(p.langues).length} langue${Object.keys(p.langues).length > 1 ? 's' : ''}`;
+  dialogue('Mes projets', [e('p', {}, projet.videos.length ? `Ouvert : ${projet.nom || 'sans nom'}, ${n(projet)}.` : 'Aucun projet ouvert.'),
+    l.length ? e('ul', { class: 'projets' }, l.map((x) => e('li', {}, e('span', {}, e('b', {}, x.projet.nom || 'Sans nom'), e('small', {}, `${n(x.projet)}, rangé le ${new Date(x.quand).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}`)),
+      e('button', { type: 'button', class: 'lien', 'aria-label': `Ouvrir ${x.projet.nom || 'Sans nom'}`, onclick: async () => { if (await changerDeProjet({ ...neuf(), ...x.projet }, x.c)) $('dialogue').close(); } }, 'Ouvrir'),
+      e('button', { type: 'button', class: 'lien', 'aria-label': `Supprimer ${x.projet.nom || 'Sans nom'}`, onclick: () => dialogue('Supprimer ce projet ?', e('p', {}, `« ${x.projet.nom || 'Sans nom'} » disparaîtra de cet ordinateur. Cette action est définitive.`), [['Supprimer', async () => { await magasin('readwrite', (b) => b.delete(x.c)); mesProjets(); return false; }], ['Garder', () => { mesProjets(); return false; }, true]]) }, 'Supprimer')))) : e('p', {}, 'Quand vous changerez de projet, celui en cours sera rangé ici.'),
+    e('p', {}, e('small', {}, 'Les projets restent dans ce navigateur, sur cet ordinateur. Pour une copie sûre, enregistrez-les dans un fichier.'))], [['Fermer', null, true]]);
+}
 async function exemple() {
-  const faire = async () => {
-    const p = await (await fetch('demo/lieu.json')).json(); projet = { ...neuf(), nom: 'Musée de démonstration', langues: p.langues, videos: p.videos.map((v) => ({ ...v, diag: null })) }; actif = 'maree'; langue = 'fr'; films.clear(); dessiner(); sauver();
-    for (const v of projet.videos) { const b = await (await fetch(`demo/${v.id}.mp4`)).blob(); const { son } = await decoder(b); films.set(v.id, { url: URL.createObjectURL(b), son }); }
-    dessiner(); for (const v of projet.videos) await diagnostiquer(v);
-  };
-  if (projet.videos.length) dialogue('Remplacer le projet en cours ?', e('p', {}, 'L’exemple prendra la place de votre projet. Enregistrez-le d’abord dans un fichier si vous voulez le garder.'), [['Remplacer', faire], ['Annuler', null, true]]); else await faire();
+  const p = await (await fetch('demo/lieu.json')).json();
+  if (!(await changerDeProjet({ ...neuf(), nom: 'Musée de démonstration', langues: p.langues, videos: p.videos.map((v) => ({ ...v, diag: null })) }))) return;
+  const moi = projet; films.clear(); actif = 'maree'; langue = 'fr'; dessiner();
+  for (const v of moi.videos) { const b = await (await fetch(`demo/${v.id}.mp4`)).blob(), { son } = await decoder(b); if (projet !== moi) return; films.set(v.id, { url: URL.createObjectURL(b), son }); }
+  dessiner(); for (const v of moi.videos) if (projet === moi) await diagnostiquer(v);
 }
 let filmPour = null;
 $('f-video').onchange = (x) => { const l = [...x.target.files], p = filmPour; x.target.value = ''; filmPour = null; if (!l.length) return; if (p) importer(l[0], p); else fichiers(l); };
@@ -388,7 +411,8 @@ $('f-projet').onchange = (x) => { const f = x.target.files[0]; x.target.value = 
 $('nom').oninput = (x) => { projet.nom = x.target.value; sauver(); }; $('nom').onchange = () => { if (!projet.videos.length) return; majLecteur(); const a = $('adresse'); if (a && !projet.adresse) a.value = adresseProposee(); };
 $('enregistrer').onclick = () => { telecharger(new Blob([JSON.stringify(projet)], { type: 'application/json' }), `${accroche(projet.nom) || 'projet'}.ecoutille`); $('menu').open = false; };
 $('ouvrir').onclick = () => { $('f-projet').click(); $('menu').open = false; }; $('exemple').onclick = () => { $('menu').open = false; exemple(); };
-$('vider').onclick = () => { $('menu').open = false; dialogue('Tout effacer ?', e('p', {}, 'Le projet disparaîtra de cet ordinateur. Cette action est définitive, sauf si vous l’avez enregistré dans un fichier.'), [['Tout effacer', () => { projet = neuf(); actif = langue = null; films.clear(); sauver(); dessiner(); }], ['Garder mon projet', null, true]]); };
+$('projets').onclick = () => { $('menu').open = false; mesProjets(); }; $('nouveau').onclick = () => { $('menu').open = false; changerDeProjet(neuf()); };
+$('vider').onclick = () => { $('menu').open = false; dialogue('Supprimer ce projet ?', e('p', {}, 'Le projet ouvert disparaîtra de cet ordinateur. Cette action est définitive, sauf si vous l’avez enregistré dans un fichier.'), [['Supprimer', () => { projet = neuf(); actif = langue = null; films.clear(); sauver(); dessiner(); }], ['Garder mon projet', null, true]]); };
 document.addEventListener('click', (x) => { if (!$('menu').contains(x.target)) $('menu').open = false; });
 addEventListener('dragover', (x) => x.preventDefault()); addEventListener('drop', (x) => { x.preventDefault(); if (x.dataTransfer.files.length) fichiers(x.dataTransfer.files); });
 
