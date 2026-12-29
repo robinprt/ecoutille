@@ -203,23 +203,26 @@ function vueSousTitres(v) {
   s.append(e('div', { class: 'onglets' }, e('div', { class: 'liste', role: 'tablist', 'aria-label': 'Langues' }, ls.map((l) => e('button', { type: 'button', role: 'tab', 'aria-selected': l === langue, onclick: () => { langue = l; dessiner(); } }, projet.langues[l] || LANGUES[l]))), e('button', { type: 'button', class: 'plus-langue', onclick: ajouterLangue }, '+ Ajouter une langue')));
   const restant = e('span', { class: 'faute' }), compter = () => { const n = reps.filter((r) => !r[2].trim()).length; restant.textContent = n ? `${n} ligne${n > 1 ? 's' : ''} à remplir` : ''; }; compter();
   if (!reps.length) s.append(e('p', { class: 'invite' }, 'Lancez le film, mettez-le en pause au début d’une phrase, puis ajoutez une ligne.'));
-  actions.append(e('button', { type: 'button', class: 'bouton clair', onclick: () => { const t = +(document.querySelector('.film video')?.currentTime || reps.at(-1)?.[1] || 0).toFixed(2); reps.push([t, +(t + 3).toFixed(2), '']); reps.sort((a, b) => a[0] - b[0]); sauver(); dessiner(); } }, 'Ajouter une ligne ici'),
+  actions.append(e('button', { type: 'button', class: 'bouton clair', onclick: () => { const t = +(document.querySelector('.film video')?.currentTime || reps.at(-1)?.[1] || 0).toFixed(2); const avant = reps.filter((r) => r[0] < t - 0.3).at(-1), apres = reps.find((r) => r[0] > t + 0.3); if (avant && avant[1] > t) avant[1] = t; reps.push([t, +Math.min(t + 3, apres ? apres[0] : Infinity, v.duree).toFixed(2), '']); reps.sort((a, b) => a[0] - b[0]); sauver(); dessiner(); } }, 'Ajouter une ligne ici'),
     e('button', { type: 'button', class: 'lien', onclick: () => { srtPour = langue; $('f-srt').click(); } }, 'Remplacer par un fichier'), e('button', { type: 'button', class: 'lien', onclick: () => telecharger(new Blob([ecrireSrt(reps)], { type: 'text/plain' }), `${accroche(v.titre)}.${langue}.srt`) }, 'Exporter en SRT'),
     e('button', { type: 'button', class: 'lien', onclick: () => dialogue('Retirer cette langue ?', e('p', {}, `Les ${reps.length} lignes en ${LANGUES[langue]} seront effacées de cette vidéo.`), [['Retirer la langue', () => { delete v.langues[langue]; delete v.titres?.[langue]; if (!projet.videos.some((x) => x.langues[langue])) delete projet.langues[langue]; langue = null; sauver(); dessiner(); }], ['Garder', null, true]]) }, 'Retirer la langue'),
     langue === ref && reps.some((r) => r[2].trim()) && 'Translator' in self ? e('button', { type: 'button', class: 'lien', id: 'plusieurs', onclick: () => traduirePlusieurs(v) }, 'Traduire en plusieurs langues') : '',
     restant);
   s.append(actions);
   if (langue !== ref) s.append(e('label', { class: 'champ', style: 'margin:0 0 12px' }, e('span', {}, `Titre du film (${LANGUES[langue] || langue})`), e('input', { id: 'titre-langue', lang: langue.slice(0, 2), maxlength: 90, value: v.titres?.[langue] || '', placeholder: v.titre, oninput: (x) => { (v.titres ||= {})[langue] = x.target.value; sauver(); } })));
-  const liste = e('div', { class: 'reps' }); 
+  if (retiree?.reps === reps) s.append(e('p', { class: 'invite', role: 'status' }, 'Ligne retirée. ', e('button', { type: 'button', class: 'lien', id: 'retablir', onclick: () => { reps.push(retiree.r); reps.sort((a, b) => a[0] - b[0]); retiree = null; sauver(); dessiner(); } }, 'Rétablir')));
+  // La phrase d'origine qui partage le plus de temps avec la ligne, même si l'une des deux listes a été remaniée.
+  const enFace = (r) => { let mieux = 0, t = ''; for (const [a, b, x] of refs) { const c = Math.min(b, r[1]) - Math.max(a, r[0]); if (c > mieux) { mieux = c; t = x; } } return t; };
+  const liste = e('div', { class: 'reps' });
   reps.forEach((r, i) => {
     const alerte = e('p', { class: 'alerte' }), verifier = () => { const d = r[1] - r[0], n = [...r[2]].length, cjk = /[\u3040-\u9fff\uac00-\ud7af]/.test(r[2]); alerte.textContent = d <= 0 ? 'La fin doit venir après le début.' : reps[i + 1] && r[1] > reps[i + 1][0] + 0.05 ? 'Chevauche la ligne suivante.' : n / d > (cjk ? 9 : 21) ? 'Difficile à lire en si peu de temps : raccourcissez le texte.' : ''; alerte.hidden = !alerte.textContent; };
     const temps = (k, nom) => e('input', { value: ecrireTemps(r[k]), 'aria-label': `${nom}, ligne ${i + 1}`, inputmode: 'decimal', onchange: (x) => { const t = lireTemps(x.target.value); if (Number.isFinite(t)) { r[k] = t; x.target.removeAttribute('aria-invalid'); sauver(); verifier(); majLecteur(); } else x.target.setAttribute('aria-invalid', 'true'); } });
-    const l = e('div', { class: 'rep', 'data-i': i }, temps(0, 'Début'), temps(1, 'Fin'), e('textarea', { rows: 1, lang: langue.slice(0, 2), dir: 'auto', 'aria-label': `Texte, ligne ${i + 1}`, onfocus: () => { const f = document.querySelector('.film video'); if (f?.paused) f.currentTime = r[0] + 0.05; }, oninput: (x) => { r[2] = x.target.value; sauver(); verifier(); compter(); clearTimeout(repos); repos = setTimeout(majLecteur, 600); } }, r[2]), e('button', { type: 'button', class: 'suppr', 'aria-label': `Supprimer la ligne ${i + 1}`, onclick: () => { reps.splice(i, 1); sauver(); dessiner(); } }, '×'), langue !== ref && refs[i] ? e('p', { class: 'ref', lang: ref.slice(0, 2) }, refs[i][2]) : null, alerte);
+    const l = e('div', { class: 'rep', 'data-i': i }, temps(0, 'Début'), temps(1, 'Fin'), e('textarea', { rows: 1, lang: langue.slice(0, 2), dir: 'auto', 'aria-label': `Texte, ligne ${i + 1}`, onfocus: () => { const f = document.querySelector('.film video'); if (f?.paused) f.currentTime = r[0] + 0.05; }, oninput: (x) => { r[2] = x.target.value; sauver(); verifier(); compter(); clearTimeout(repos); repos = setTimeout(majLecteur, 600); } }, r[2]), e('button', { type: 'button', class: 'suppr', 'aria-label': `Supprimer la ligne ${i + 1}`, onclick: () => { reps.splice(i, 1); retiree = { reps, r }; sauver(); dessiner(); } }, '×'), langue !== ref && enFace(r) ? e('p', { class: 'ref', lang: ref.slice(0, 2) }, enFace(r)) : null, alerte);
     verifier(); liste.append(l);
   });
   s.append(liste); return s;
 }
-let srtPour = null, repos;
+let srtPour = null, repos, retiree = null;
 async function transcrire(v) {
   const film = films.get(v.id); if (!film) return erreur('Film absent', 'Rouvrez le film pour le transcrire.');
   const { lancerTranscription, modelesPossibles } = await import('./moteur/transcription.js'), choix = await modelesPossibles();
@@ -327,11 +330,14 @@ function dessiner() {
   const pareils = (n) => [...m.querySelectorAll(a.tagName)].filter((x) => nom(x) === n), n = a && nom(a), rang = a && pareils(n).indexOf(a);
   redessiner(); if (a) { const l = pareils(n), c = l[rang] || l[0] || m.querySelector('h1'); if (c?.tagName === 'H1') c.tabIndex = -1; c?.focus({ preventScroll: true }); }
 }
+/** Le même lecteur vidéo survit aux redessins : l'instant choisi n'est pas perdu quand on ajoute une ligne. */
+let ecran = null;
+function ecranFilm(url) { if (ecran?.getAttribute('src') !== url) ecran = e('video', { src: url, controls: true, playsinline: true, ontimeupdate: suivre, onloadedmetadata: sansImage, onerror: sansImage }); else if (ecran.readyState) setTimeout(() => sansImage({ target: ecran })); return ecran; }
 function redessiner() {
   lecteur?.detruire(); lecteur = null; $('nom').value = projet.nom; const m = $('atelier');
   if (!projet.videos.length) { m.replaceChildren(depot()); return; }
   if (!video()) actif = projet.videos[0].id; const v = video(), f = films.get(v.id);
-  const film = e('div', { class: 'film' }, f ? e('video', { src: f.url, controls: true, playsinline: true, ontimeupdate: suivre, onloadedmetadata: sansImage, onerror: sansImage }) : e('div', { class: 'absent' }, e('p', {}, 'Le film n’est pas conservé par l’atelier. Rouvrez-le pour l’aperçu et l’essai du téléphone.'), e('button', { type: 'button', class: 'bouton', onclick: () => { filmPour = v.id; $('f-video').click(); } }, 'Rouvrir le film')));
+  const film = e('div', { class: 'film' }, f ? ecranFilm(f.url) : e('div', { class: 'absent' }, e('p', {}, 'Le film n’est pas conservé par l’atelier. Rouvrez-le pour l’aperçu et l’essai du téléphone.'), e('button', { type: 'button', class: 'bouton', onclick: () => { filmPour = v.id; $('f-video').click(); } }, 'Rouvrir le film')));
   const temps = e('input', { type: 'range', min: 1, max: Math.max(2, v.duree - 1), step: 0.1, value: v.repere?.t ?? 1, id: 'repere', 'aria-label': 'Instant de l’image repère', disabled: !f });
   const img = e('img', { src: v.repere?.image || '', alt: 'Image repère', style: 'width:150px;border-radius:5px', hidden: !v.repere }), quand = e('span', {}, v.repere ? `à ${minutes(v.repere.t)}` : '');
   temps.oninput = () => (quand.textContent = `à ${minutes(+temps.value)}`); temps.onchange = async () => { try { v.repere = { t: +temps.value, image: await vignette(films.get(v.id).url, +temps.value) }; img.src = v.repere.image; img.hidden = false; sauver(); majLecteur(); } catch { quand.textContent = 'image indisponible'; } };
