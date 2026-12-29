@@ -40,7 +40,16 @@ export function resserrer(reps, son, sr = 16000) {
   }).map((r, k, l) => (l[k + 1] && r[1] > l[k + 1][0] ? [r[0], Math.max(r[0] + 0.3, l[k + 1][0]), r[2]] : r));
 }
 
-export const MODELES = { small: { nom: 'Précise', poids: 250 }, base: { nom: 'Rapide', poids: 80 } };
+export const MODELES = {
+  turbo: { nom: 'Fine', poids: 565, depot: 'whisper-large-v3-turbo', dtype: 'q4f16', device: 'webgpu' },
+  small: { nom: 'Moyenne', poids: 250, depot: 'whisper-small', dtype: 'q8', device: 'wasm' },
+  base: { nom: 'Rapide', poids: 80, depot: 'whisper-base', dtype: 'q8', device: 'wasm' },
+};
+/** Le modèle fin demande la carte graphique : absent des ordinateurs anciens et de certains navigateurs. */
+export async function modelesPossibles() {
+  let gpu = false; try { gpu = !!(await navigator.gpu?.requestAdapter())?.features.has('shader-f16'); } catch { /* pas de carte graphique */ }
+  return Object.entries(MODELES).filter(([, m]) => gpu || m.device !== 'webgpu');
+}
 
 /** son : mono 16 kHz. Renvoie { resultat, arreter }. */
 export function lancerTranscription(son, langue, modele, informer) {
@@ -54,7 +63,7 @@ export function lancerTranscription(son, langue, modele, informer) {
       else if (data.fini) { w.terminate(); const r = resserrer(decouper(data.fini, duree), son); r.length ? ok(r) : non(new Error('Aucune parole reconnue dans ce film.')); }
     };
     w.onerror = () => { w.terminate(); non(new Error('Le module de transcription n’a pas pu démarrer. Vérifiez votre connexion, ou importez un fichier SRT.')); };
-    w.postMessage({ son, langue, modele, poids: MODELES[modele].poids });
+    w.postMessage({ son, langue, modele: MODELES[modele] });
   });
   return { resultat, arreter: () => w.terminate() };
 }

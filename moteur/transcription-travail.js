@@ -1,11 +1,11 @@
 const BIBLIOTHEQUE = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.4.0/dist/transformers.min.js';
-onmessage = async ({ data: { son, langue, modele: nom, poids } }) => {
+onmessage = async ({ data: { son, langue, modele: { depot, dtype, device, poids } } }) => {
   try {
     const { pipeline, env } = await import(BIBLIOTHEQUE).catch((e) => { throw new Error('import ' + e.message); });
     env.allowLocalModels = false;
     const tailles = {};
-    const modele = await pipeline('automatic-speech-recognition', `onnx-community/whisper-${nom}`, {
-      dtype: { encoder_model: 'q8', decoder_model_merged: 'q8' }, device: 'wasm',
+    const modele = await pipeline('automatic-speech-recognition', 'onnx-community/' + depot, {
+      dtype: { encoder_model: dtype, decoder_model_merged: dtype }, device,
       progress_callback: (p) => { if (p.status !== 'progress' || !p.total) return; tailles[p.file] = [p.loaded, p.total]; const v = Object.values(tailles); const t = Math.max(poids * 0.95e6, v.reduce((a, x) => a + x[1], 0)); postMessage({ modele: Math.min(0.99, v.reduce((a, x) => a + x[0], 0) / t) }); },
     });
     postMessage({ modele: 1 });

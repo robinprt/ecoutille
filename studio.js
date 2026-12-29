@@ -147,9 +147,39 @@ async function proposerTraduction(v, de, vers) {
   const dispo = await Translator.availability(paire).catch(() => 'unavailable'); if (dispo === 'unavailable') return;
   dialogue('Préparer une première traduction ?', e('p', {}, `Votre navigateur peut traduire de ${LANGUES[de]} vers ${LANGUES[vers]} sans rien envoyer en ligne. C’est un brouillon : faites-le relire par une personne qui parle la langue.`), [['Traduire', async () => {
     const etat = e('p', { role: 'status' }, 'Préparation…'); dialogue('Traduction en cours', etat);
-    try { const t = await Translator.create(paire), src = v.langues[de]; for (let i = 0; i < src.length; i++) { etat.textContent = `${i + 1} sur ${src.length}`; v.langues[vers][i][2] = await t.translate(src[i][2]); } t.destroy?.(); sauver(); dessiner(); }
+    try { const t = await Translator.create(paire), src = v.langues[de]; for (let i = 0; i < src.length; i++) { etat.textContent = `${i + 1} sur ${src.length}`; v.langues[vers][i][2] = await t.translate(src[i][2]); } (v.titres ||= {})[vers] ||= await t.translate(v.titre).catch(() => ''); t.destroy?.(); sauver(); dessiner(); }
     catch { erreur('Traduction interrompue', 'Le navigateur n’a pas pu terminer. Vous pouvez saisir le texte ou importer un fichier SRT.'); return false; }
   }], ['Saisir moi-même', null, true]]);
+}
+/** Un brouillon dans plusieurs langues d'un coup, titre compris. Chrome n'autorise qu'un téléchargement par clic : cocher une langue la prépare. */
+async function traduirePlusieurs(v) {
+  const de = Object.keys(v.langues)[0], src = v.langues[de], nom = (l) => LANGUES[l] || l, paire = (l) => ({ sourceLanguage: de.slice(0, 2), targetLanguage: l.slice(0, 2) });
+  const possibles = (await Promise.all(Object.keys(LANGUES).filter((l) => !v.langues[l] && l.length === 2 && l !== de.slice(0, 2)).map(async (l) => [l, await Translator.availability(paire(l)).catch(() => 'unavailable')]))).filter(([, d]) => d !== 'unavailable');
+  if (!possibles.length) return erreur('Rien à traduire', 'Toutes les langues que ce navigateur sait traduire sont déjà dans ce film.');
+  const prets = new Map(), etat = e('p', { role: 'status' }), barre = e('i'); let stop = false, reste = [];
+  const preparer = (l, suivi) => { if (!prets.has(l)) prets.set(l, Translator.create({ ...paire(l), monitor: (m) => m.addEventListener('downloadprogress', (x) => { if (x.loaded < 1) suivi.textContent = `${Math.round(x.loaded * 100)} %`; }) }).then((t) => { suivi.textContent = 'prête'; return t; }, (x) => { suivi.textContent = 'indisponible'; suivi.title = x.message; prets.delete(l); return null; })); };
+  const cases = possibles.map(([l, dispo]) => { const suivi = e('small'), c = e('input', { type: 'checkbox', value: l, onchange: () => c.checked && preparer(l, suivi) }); if (dispo === 'available') { suivi.textContent = 'prête'; if (projet.langues[l]) { c.checked = true; preparer(l, suivi); } } return { l, c, vue: e('label', { lang: l }, c, nom(l), suivi) }; });
+  dialogue('Traduire en plusieurs langues', [e('p', {}, `À partir du texte en ${nom(de).toLowerCase()}, sur votre ordinateur, sans rien envoyer en ligne. Cocher une langue la télécharge la première fois. Ce sont des brouillons : faites-les relire avant d’ouvrir au public.`), e('div', { class: 'grille-langues cases' }, cases.map((x) => x.vue))], [['Traduire', () => {
+    const ls = cases.filter((x) => x.c.checked).map((x) => x.l); if (!ls.length) return false;
+    setTimeout(async () => {
+      dialogue('Traduction en cours', [etat, e('div', { class: 'barre' }, barre)], [['Arrêter', () => { stop = true; }, true]]);
+      for (const [k, l] of ls.entries()) {
+        etat.textContent = `${nom(l)} : fin du téléchargement…`; barre.style.transform = `scaleX(${k / ls.length})`;
+        const attendue = (p) => Promise.race([p ?? null, new Promise((ok) => { const i = setInterval(() => { if (stop) { clearInterval(i); ok(null); } }, 200); })]);
+        // Chrome relance parfois son traducteur quand une autre langue finit de s'installer : on reprend, la langue est alors déjà là.
+        for (let essai = 0; essai < 4 && !stop && !v.langues[l]; essai++) {
+          if (essai) await new Promise((ok) => setTimeout(ok, 700));
+          try {
+            const t = await attendue(essai ? Translator.create(paire(l)) : prets.get(l)); if (!t) continue;
+            const lignes = []; for (let i = 0; i < src.length && !stop; i++) { etat.textContent = `${nom(l)}, ligne ${i + 1} sur ${src.length}`; barre.style.transform = `scaleX(${(k + i / src.length) / ls.length})`; lignes.push([src[i][0], src[i][1], src[i][2].trim() ? await t.translate(src[i][2]) : '']); }
+            if (stop) break; const titre = await t.translate(v.titre).catch(() => ''); v.langues[l] = lignes; projet.langues[l] ||= nom(l); (v.titres ||= {})[l] = titre; sauver();
+          } catch { /* nouvel essai */ }
+        }
+        if (stop) break; if (!v.langues[l]) reste.push(nom(l));
+      }
+      for (const p of prets.values()) p.then((t) => t?.destroy?.()); $('dialogue').close(); dessiner(); if (!stop && reste.length) erreur('Certaines langues manquent', `Le navigateur n’a pas pu préparer : ${reste.join(', ')}. Vérifiez votre connexion, puis réessayez.`);
+    });
+  }], ['Annuler', () => { for (const p of prets.values()) p.then((t) => t?.destroy?.()); }, true]]);
 }
 const lireTemps = (s) => { const m = s.trim().replace(',', '.').match(/^(?:(\d+):)?(\d+(?:\.\d+)?)$/); return m ? +(m[1] || 0) * 60 + +m[2] : NaN; };
 const ecrireTemps = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
@@ -164,9 +194,11 @@ function vueSousTitres(v) {
   if (!reps.length) s.append(e('p', { class: 'invite' }, 'Lancez le film, mettez-le en pause au début d’une phrase, puis ajoutez une ligne.'));
   actions.append(e('button', { type: 'button', class: 'bouton clair', onclick: () => { const t = +(document.querySelector('.film video')?.currentTime || reps.at(-1)?.[1] || 0).toFixed(2); reps.push([t, +(t + 3).toFixed(2), '']); reps.sort((a, b) => a[0] - b[0]); sauver(); dessiner(); } }, 'Ajouter une ligne ici'),
     e('button', { type: 'button', class: 'lien', onclick: () => { srtPour = langue; $('f-srt').click(); } }, 'Remplacer par un fichier'), e('button', { type: 'button', class: 'lien', onclick: () => telecharger(new Blob([ecrireSrt(reps)], { type: 'text/plain' }), `${accroche(v.titre)}.${langue}.srt`) }, 'Exporter en SRT'),
-    e('button', { type: 'button', class: 'lien', onclick: () => dialogue('Retirer cette langue ?', e('p', {}, `Les ${reps.length} lignes en ${LANGUES[langue]} seront effacées de cette vidéo.`), [['Retirer la langue', () => { delete v.langues[langue]; if (!projet.videos.some((x) => x.langues[langue])) delete projet.langues[langue]; langue = null; sauver(); dessiner(); }], ['Garder', null, true]]) }, 'Retirer la langue'),
+    e('button', { type: 'button', class: 'lien', onclick: () => dialogue('Retirer cette langue ?', e('p', {}, `Les ${reps.length} lignes en ${LANGUES[langue]} seront effacées de cette vidéo.`), [['Retirer la langue', () => { delete v.langues[langue]; delete v.titres?.[langue]; if (!projet.videos.some((x) => x.langues[langue])) delete projet.langues[langue]; langue = null; sauver(); dessiner(); }], ['Garder', null, true]]) }, 'Retirer la langue'),
+    langue === ref && reps.some((r) => r[2].trim()) && 'Translator' in self ? e('button', { type: 'button', class: 'lien', id: 'plusieurs', onclick: () => traduirePlusieurs(v) }, 'Traduire en plusieurs langues') : '',
     restant);
   s.append(actions);
+  if (langue !== ref) s.append(e('label', { class: 'champ', style: 'margin:0 0 12px' }, e('span', {}, `Titre du film (${LANGUES[langue] || langue})`), e('input', { id: 'titre-langue', lang: langue.slice(0, 2), maxlength: 90, value: v.titres?.[langue] || '', placeholder: v.titre, oninput: (x) => { (v.titres ||= {})[langue] = x.target.value; sauver(); } })));
   const liste = e('div', { class: 'reps' }); 
   reps.forEach((r, i) => {
     const alerte = e('p', { class: 'alerte' }), verifier = () => { const d = r[1] - r[0], n = [...r[2]].length, cjk = /[\u3040-\u9fff\uac00-\ud7af]/.test(r[2]); alerte.textContent = d <= 0 ? 'La fin doit venir après le début.' : reps[i + 1] && r[1] > reps[i + 1][0] + 0.05 ? 'Chevauche la ligne suivante.' : n / d > (cjk ? 9 : 21) ? 'Difficile à lire en si peu de temps : raccourcissez le texte.' : ''; alerte.hidden = !alerte.textContent; };
@@ -179,8 +211,8 @@ function vueSousTitres(v) {
 let srtPour = null, repos;
 async function transcrire(v) {
   const film = films.get(v.id); if (!film) return erreur('Film absent', 'Rouvrez le film pour le transcrire.');
-  const { lancerTranscription, MODELES } = await import('./moteur/transcription.js');
-  choisirLangue((l) => dialogue('Quelle transcription ?', e('p', {}, 'Elle se fait sur cet ordinateur, le son du film n’en sort pas. Seul le modèle est téléchargé, une fois. La version précise fait nettement moins d’erreurs.'), Object.entries(MODELES).map(([m, x], i) => [`${x.nom}, ${x.poids} Mo`, () => { setTimeout(() => go(l, m)); }, i > 0])));
+  const { lancerTranscription, modelesPossibles } = await import('./moteur/transcription.js'), choix = await modelesPossibles();
+  choisirLangue((l) => dialogue('Quelle transcription ?', e('p', {}, 'Elle se fait sur cet ordinateur, le son du film n’en sort pas. Seul le modèle est téléchargé, une fois. Plus il est lourd, moins vous aurez à corriger.'), choix.map(([m, x], i) => [`${x.nom}, ${x.poids} Mo`, () => { setTimeout(() => go(l, m)); }, i > 0])));
   const go = async (l, m) => {
     const etat = e('p', { role: 'status' }, 'Préparation…'), b = e('i'); let stop = false, job;
     dialogue('Transcription sur votre ordinateur', [etat, e('div', { class: 'barre', style: 'margin-top:14px' }, b)], [['Arrêter', () => { stop = true; job?.arreter(); }, true]]);
@@ -193,7 +225,7 @@ async function transcrire(v) {
 /* ---------- Téléphone simulé ---------- */
 function paquetCourant(final) {
   const vids = projet.videos.filter((v) => Object.values(v.langues).some((r) => r.some((x) => x[2].trim())));
-  const propre = vids.map(({ id, titre, duree, pics, repere, langues }) => ({ id, titre, duree, pics, repere, langues: Object.fromEntries(Object.entries(langues).map(([l, r]) => [l, r.filter((x) => x[2].trim())]).filter(([, r]) => r.length)) }));
+  const propre = vids.map(({ id, titre, titres, duree, pics, repere, langues }) => ({ id, titre, titres: Object.fromEntries(Object.entries(titres || {}).filter(([l, t]) => langues[l] && t.trim())), duree, pics, repere, langues: Object.fromEntries(Object.entries(langues).map(([l, r]) => [l, r.filter((x) => x[2].trim())]).filter(([, r]) => r.length)) }));
   const ls = Object.fromEntries(Object.entries(projet.langues).filter(([l]) => propre.some((v) => v.langues[l])));
   return { format: 'ecoutille/1', lieu: { nom: projet.nom || 'Votre lieu' }, langues: ls, videos: propre, ...(final || {}) };
 }
