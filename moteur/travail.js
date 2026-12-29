@@ -39,7 +39,16 @@ function diagnostic(son, pics, duree, autres) {
     postMessage({ progres: (k + 1) / n });
   }
   const ok = points.filter((p) => p.s !== null).map((p) => p.s).sort((a, b) => a - b);
-  return { points, reussis: ok.length, total: n, mediane: ok[ok.length >> 1] ?? null };
+  return { points, reussis: ok.length, total: n, mediane: ok[ok.length >> 1] ?? null, jumeau: ok.length < n / 2 ? jumeau(son, autres) : null };
+}
+/** Un autre film du lieu a-t-il la même bande-son ? Le téléphone refuserait alors de choisir. */
+function jumeau(son, autres) {
+  for (const a of autres) {
+    const index = new Index([{ id: a.id, duree: a.duree, pics: decoderPics(a.pics) }]); let vus = 0;
+    for (const q of [0.2, 0.45, 0.7]) { const deb = Math.floor(son.length * q), e = new Ecoute(index, FREQ); let r = null; for (let i = 0; i < FREQ * 9 && !r; i += 800) r = e.pousser(son.subarray(deb + i, deb + i + 800)); if (r) vus++; }
+    if (vus >= 2) return a.id;
+  }
+  return null;
 }
 
 onmessage = ({ data }) => {
