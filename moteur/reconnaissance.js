@@ -133,3 +133,28 @@ export class Ecoute {
     return { video, position, votes: v1, second: v2, confiance: Math.min(1, 1 - v2 / v1) };
   }
 }
+
+/** Film tourné à 24 images par seconde et diffusé à 25, ou l'inverse : le son est 4 % plus rapide ou plus lent. */
+const VITESSES = [1, 25 / 24, 24 / 25];
+const PATIENCE_VITESSE_S = 6;
+/**
+ * Même usage qu'Ecoute, sur un film joué à une autre vitesse que son fichier. Écoute d'abord à la vitesse
+ * attendue ; après quelques secondes sans succès, essaie aussi les autres. Le résultat porte `vitesse`.
+ */
+export class EcouteSouple {
+  constructor(index, freq, seul, vitesse = 1) {
+    Object.assign(this, { index, freq, seul, recus: 0, elargie: false, premier: new Ecoute(index, freq / vitesse, seul) });
+    this.pistes = [{ v: vitesse, e: this.premier }]; this.depart = vitesse;
+  }
+  get secondes() { return this.recus / this.freq; }
+  get niveau() { return this.premier.niveau; }
+  pousser(son) {
+    this.recus += son.length;
+    for (const p of this.pistes) { const r = p.e.pousser(son); if (r) { this.pistes = [p]; this.premier = p.e; this.elargie = true; return { ...r, vitesse: p.v }; } }
+    if (!this.elargie && this.secondes > PATIENCE_VITESSE_S) {
+      this.elargie = true;
+      for (const v of VITESSES) if (v !== this.depart) this.pistes.push({ v, e: new Ecoute(this.index, this.freq / v, this.seul) });
+    }
+    return null;
+  }
+}

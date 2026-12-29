@@ -1,7 +1,7 @@
 // Le lecteur : choix de la langue, écoute, sous-titres calés. Utilisé tel quel sur
 // le téléphone du visiteur, dans la démonstration et dans l'atelier.
 import { decoderPics } from './empreinte.js';
-import { Index, Ecoute } from './reconnaissance.js';
+import { Index, EcouteSouple } from './reconnaissance.js';
 import { textes, sens } from './langues-ui.js';
 
 const CONTROLE_S = 45;       // vérification discrète du calage
@@ -120,22 +120,22 @@ export class Lecteur {
   async #oreille(trouve, niveau, max = Infinity) {
     this.#finEcoute();
     const jeton = (this.enEcoute = { couper: null, fini: false });
-    let e = new Ecoute(this.index, this.source.freq, this.seul), fin = max, premier = null, pour = this.seul;
+    let e = new EcouteSouple(this.index, this.source.freq, this.seul, this.cal?.vitesse), fin = max, premier = null, pour = this.seul;
     const couper = await this.source.ecouter((bloc) => {
       if (jeton.fini) return;
       const recu = performance.now();
-      if (!premier && pour !== this.seul) { pour = this.seul; e = new Ecoute(this.index, this.source.freq, pour); }
+      if (!premier && pour !== this.seul) { pour = this.seul; e = new EcouteSouple(this.index, this.source.freq, pour, this.cal?.vitesse); }
       const r = e.pousser(bloc);
       if (!premier) niveau?.(e.niveau);
       if (r && !premier) { premier = r; fin = e.secondes + CONFIRMATION_S; trouve({ ...r, recu }); }
       else if (r && this.cal && (r.video !== this.cal.video || Math.abs(this.#ecart(r, recu)) > 0.25)) this.#caler({ ...r, recu });
       if (e.secondes > fin) { if (!premier) this.seul = null; this.#finEcoute(jeton); } // film choisi introuvable : le prochain contrôle les écoute tous
-      else if (!premier && e.secondes > 20) e = new Ecoute(this.index, this.source.freq, this.seul); // repart à neuf si le film a changé
+      else if (!premier && e.secondes > 20) e = new EcouteSouple(this.index, this.source.freq, this.seul, this.cal?.vitesse); // repart à neuf si le film a changé
     });
     if (jeton.fini) couper(); else jeton.couper = couper;
   }
   #ecart({ position }, recu) {
-    const v = this.cal.video, e = (recu - this.cal.zero) / 1000 - position, T = tour(v);
+    const v = this.cal.video, e = ((recu - this.cal.zero) / 1000) * this.cal.vitesse - position, T = tour(v);
     return v.apres?.film && v.apres.film !== v.id ? e : ((((e + T / 2) % T) + T) % T) - T / 2;
   }
   #finEcoute(jeton = this.enEcoute) {
@@ -144,8 +144,8 @@ export class Lecteur {
     if (this.enEcoute === jeton) this.enEcoute = null;
   }
 
-  #caler({ video, position, recu = performance.now() }) {
-    this.cal = { video, zero: recu - position * 1000, controle: performance.now() };
+  #caler({ video, position, recu = performance.now(), vitesse = 1 }) {
+    this.cal = { video, vitesse, zero: recu - (position / vitesse) * 1000, controle: performance.now() };
     this.horloges = [Date.now(), performance.now()];
   }
   /** L'horloge fine du navigateur s'arrête quand le téléphone dort ; celle du système, non. On rattrape la différence. */
@@ -156,9 +156,9 @@ export class Lecteur {
   /** Position actuelle dans la vidéo, en secondes. Au-delà de la durée : le noir entre deux passages. */
   get position() {
     if (!this.cal) return null;
-    const c = this.cal; let p = (performance.now() - c.zero) / 1000;
+    const c = this.cal; let p = ((performance.now() - c.zero) / 1000) * c.vitesse;
     while (p >= tour(c.video)) { // fin d'un passage : le lieu a pu dire quel film vient ensuite, et après quelle pause
-      p -= tour(c.video); c.zero += tour(c.video) * 1000; c.passages = (c.passages || 0) + 1; c.declare = !!c.video.apres;
+      p -= tour(c.video); c.zero += (tour(c.video) / c.vitesse) * 1000; c.passages = (c.passages || 0) + 1; c.declare = !!c.video.apres;
       const suite = c.video.apres?.film && this.index.videos.find((v) => v.id === c.video.apres.film);
       if (suite && suite !== c.video) { c.video = suite; this.seul = null; }
     }
