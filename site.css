@@ -25,7 +25,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .bouton.clair:hover { background: rgba(43, 24, 70, .1); }
 .bouton:active { transform: translateY(1px); }
 .bouton:disabled { opacity: .45; cursor: not-allowed; }
-.evite { position: absolute; left: -999px; } .evite:focus { left: 12px; top: 12px; z-index: 9; background: #fff; padding: 10px; }
+/* Lu par les lecteurs d'écran, jamais affiché. Seul le lien d'évitement apparaît quand il reçoit le focus. */
+.evite { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } a.evite:focus { width: auto; height: auto; overflow: visible; clip-path: none; left: 12px; top: 12px; z-index: 9; background: #fff; padding: 10px; }
 
 .entete { display: flex; align-items: center; gap: clamp(14px, 3vw, 34px); padding: 18px var(--marge); }
 .marque { display: inline-flex; align-items: center; gap: 11px; font-size: 1.5rem; font-weight: 780; letter-spacing: -.02em; text-decoration: none; margin-right: auto; }
