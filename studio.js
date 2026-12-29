@@ -3,6 +3,7 @@ import { Lecteur } from './moteur/lecteur.js';
 import { Haut_parleur } from './moteur/sources.js';
 import { Reechantillonneur, FREQ } from './moteur/empreinte.js';
 import { lireSousTitres, ecrireSrt, decoderTexte, minutes } from './moteur/sous-titres.js';
+import { pisteSon } from './moteur/piste-son.js';
 import { lireLicence } from './moteur/licence.js';
 import { CLE_PUBLIQUE } from './cle-publique.js';
 import { ouvrirCartel } from './cartel.js';
@@ -38,13 +39,23 @@ const erreur = (titre, texte) => dialogue(titre, e('p', {}, texte), [['Compris']
 
 /* ---------- Import d'une vidéo ---------- */
 async function decoder(fichier, freq = FREQ) {
-  const octets = await fichier.arrayBuffer();
-  let tampon;
-  try { tampon = await new OfflineAudioContext(1, 1, freq).decodeAudioData(octets.slice(0)); }
-  catch (x) { if (freq !== FREQ) throw x; tampon = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(octets); }
+  let piste = null, tampon; const lire = (o, f) => new OfflineAudioContext(1, 1, f).decodeAudioData(o);
+  try { piste = await pisteSon(fichier); if (piste) tampon = await lire(piste.octets, freq); } catch { piste = null; }
+  if (!tampon) {
+    if (fichier.size > 1.5e9) throw new Error('Au-delà de 1,5 Go, seuls les fichiers MP4 et MOV courants sont lus. Exportez une version légère du film, ou sa seule bande-son en MP3 : la reconnaissance n’utilise que le son.');
+    const octets = await fichier.arrayBuffer();
+    try { tampon = await lire(octets.slice(0), freq); } catch (x) { if (freq !== FREQ) throw x; tampon = await lire(octets, 44100); }
+  }
   const n = tampon.length, mono = new Float32Array(n), c = tampon.numberOfChannels;
   for (let k = 0; k < c; k++) { const d = tampon.getChannelData(k); for (let i = 0; i < n; i++) mono[i] += d[i] / c; }
-  return { son: tampon.sampleRate === freq ? mono : new Reechantillonneur(tampon.sampleRate).pousser(mono), duree: tampon.duration };
+  let son = tampon.sampleRate === freq ? mono : new Reechantillonneur(tampon.sampleRate).pousser(mono);
+  if (piste) { // remet le son à sa place dans le film : amorce du codeur retirée, retard de piste rétabli
+    const debut = Math.round((piste.retrait - piste.avance) * freq);
+    if (debut > 0) son = son.slice(debut); else if (debut < 0) { const x = new Float32Array(son.length - debut); x.set(son, -debut); son = x; }
+  }
+  // La boucle dure ce que dure le film, même si le son s'arrête avant la dernière image.
+  const film = piste?.duree || (await dureeImage(fichier)) || 0, duree = son.length / freq;
+  return { son, duree: film > duree - 1 && film < duree + 3600 ? Math.max(film, 0.01) : duree };
 }
 const travail = (message, progres) => new Promise((ok, non) => {
   const w = new Worker(new URL('./moteur/travail.js', import.meta.url), { type: 'module' });
@@ -65,12 +76,11 @@ async function vignette(url, t) {
   return c.toDataURL('image/jpeg', 0.72);
 }
 async function importer(fichier, remplace) {
-  if (fichier.size > 1.5e9) return erreur('Fichier trop lourd', 'Au-delà de 1,5 Go, le navigateur risque de manquer de mémoire. Exportez une version légère du film, ou sa seule bande-son en MP3 : la reconnaissance n’utilise que le son.');
   const barre = e('i'), etat = e('p', { role: 'status' }, 'Lecture du son…');
   $('atelier').replaceChildren(e('div', { class: 'depot' }, e('h1', {}, fichier.name), etat, e('div', { class: 'barre', style: 'width:min(420px,80%)' }, barre)));
   const avance = (p) => (barre.style.transform = `scaleX(${p})`);
   try {
-    const { son, duree } = await decoder(fichier).catch(async () => { const d = await dureeImage(fichier); if (d) return { son: null, duree: d }; throw new Error('Ce navigateur ne sait pas lire le son de ce fichier. Essayez un MP4, ou exportez la bande-son en MP3 ou WAV.'); });
+    const { son, duree } = await decoder(fichier).catch(async (x) => { if (/1,5 Go/.test(x.message)) throw x; const d = await dureeImage(fichier); if (d) return { son: null, duree: d }; throw new Error('Ce navigateur ne sait pas lire le son de ce fichier. Essayez un MP4, ou exportez la bande-son en MP3 ou WAV.'); });
     if (duree < 8) throw new Error('Cette vidéo dure moins de 8 secondes : c’est trop court pour que le téléphone s’y repère.');
     etat.textContent = 'Relevé de l’empreinte sonore…';
     const { pics, nombre } = son ? await travail({ type: 'empreinte', son }, avance) : { pics: '', nombre: 0 }; // film sans piste son : calage par l'image
@@ -114,7 +124,7 @@ function vueDiagnostic(v) {
     e('p', {}, `Dans une salle bruyante simulée, le téléphone s’est calé depuis ${d.reussis} moments sur ${d.total}` + (d.mediane ? `, en ${d.mediane.toFixed(1).replace('.', ',')} s en général.` : '.')),
     e('div', { class: 'bandeau', role: 'img', 'aria-label': `Résultat le long du film : ${faibles.length} passages non reconnus sur ${d.total}` }, d.points.map((p) => e('i', { class: p.s === null ? 'non' : p.s > 6 ? 'lent' : '', title: `${minutes(p.t)} : ${p.s === null ? 'pas reconnu en 12 s' : p.s.toFixed(1).replace('.', ',') + ' s'}` }))),
     e('div', { class: 'legende' }, e('span', {}, e('i'), 'moins de 6 s'), e('span', {}, e('i', { class: 'lent' }), '6 à 12 s'), e('span', {}, e('i', { class: 'non' }), 'pas reconnu en 12 s')),
-    part < 0.9 && faibles.length ? e('p', { style: 'margin-top:10px' }, `Un visiteur qui arrive vers ${faibles.slice(0, 4).map((p) => minutes(p.t)).join(', ')} attendra le passage suivant ou utilisera l’image repère.` ) : null);
+    part < 0.9 && faibles.length ? e('p', { style: 'margin-top:10px' }, `Un visiteur qui arrive vers ${faibles.slice(0, 4).map((p) => minutes(p.t)).join(', ')}${faibles.length > 4 ? `, ou à ${faibles.length - 4} autre${faibles.length > 5 ? 's' : ''} moment${faibles.length > 5 ? 's' : ''},` : ''} attendra le passage suivant ou utilisera l’image repère.` ) : null);
 }
 
 /* ---------- Sous-titres ---------- */
